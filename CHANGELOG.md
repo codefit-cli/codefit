@@ -14,6 +14,23 @@ All notable changes to codefit are documented here. The format is based on
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.3.0-alpha.2] — 2026-11-29
+
+**Second tag on the `0.3` line, and the first built with Go `1.26.11`.** No
+Phase 3 slice closes here: `H1` (practices) is still 2 of 6 slices and `H2`/`H3`
+have not started, so per the Pre-releases rule in [VERSIONING.md](VERSIONING.md)
+the suffix moves and the target stays `0.3.0`. What this tag carries is the
+security dimension telling the truth more often: eleven called standard-library
+vulnerabilities closed, `SEC-001` no longer affirming file paths, URLs and
+`tokenizer`-style names as credentials, a parser upgrade that stops valid
+TypeScript from silencing the rest of its file, scan responses that name the
+files the parser did not read whole, and a release pipeline that tests the
+build it publishes. **Expect findings to move on upgrade**, in both directions;
+each entry below says which way and why. Open defects found during this work
+are listed under *Known issues* at the end of this section.
+
 ### Security
 - **⚠️ Minimum Go raised: `go 1.25.0` → `go 1.26.11`, closing ELEVEN
   standard-library vulnerabilities codefit's own code CALLS** — `GO-2026-6603`,
@@ -45,11 +62,30 @@ All notable changes to codefit are documented here. The format is based on
   with exactly those eleven IDs, and the same binary against `go1.26.11` reports
   `No vulnerabilities found`.
 
-  **Not yet in a release.** `v0.3.0-alpha.1` and every earlier tag were built
-  with `go1.25.13` or older. `go install …@latest` resolves to `v0.2.9` today (the
-  module proxy skips pre-release tags), which still declares `go 1.25.0` and
+  **First released in this tag.** `v0.3.0-alpha.1` and every earlier tag were
+  built with `go1.25.13` or older; the release workflow builds this one with
+  `go1.26.11`. `go install …@latest` and GitHub's "latest" release still resolve
+  to `v0.2.9` (both skip pre-release tags), which declares `go 1.25.0` and
   builds with your local Go, so this change reaches `@latest` only once a
   non-pre-release tag is cut.
+
+### Changed
+- **The release build path is tested before a tag publishes.** The published
+  binary is built with the build tags
+  `grammar_subset,grammar_subset_typescript,grammar_subset_tsx`, which embed only
+  the TypeScript and TSX grammars, and for four targets, `darwin/arm64` among
+  them. Until now the release workflow ran no tests, and CI tested an untagged
+  build (every grammar embedded) and cross-compiled three targets, so no test
+  had run against the build users download. CI now vets and tests (`-count=1`,
+  CGO off) under the release tags and builds `./cmd/codefit` for all four
+  targets with them, on every PR and push to `main`; the release workflow runs
+  the same vet and tests in a job the goreleaser job waits for, so a red suite
+  publishes nothing. A lock test (`internal/release`) fails when the tag or
+  target lists in the workflows drift from `.goreleaser.yaml` or the `Makefile`.
+  Measured before the change, on `main` @ `dcbbba9`: the suite passed under the
+  release tags with the same 3591 passing and 3 skipped tests and subtests as
+  untagged, and all four targets built. The release workflow's test job is first
+  exercised by this tag's own push.
 
 ### Documentation
 - **`SEC-001` counted over six real projects, after the value veto** (`#148`).
@@ -188,8 +224,8 @@ All notable changes to codefit are documented here. The format is based on
   another JSX element (`return <span>(optional)</span>;`). The first two are
   local; the third is not, and can hide the finding that follows it, where
   `v0.20.2` parsed that text clean. No file of the measured corpus contains the
-  triggering shape. A scan response does not yet say that a file parsed with an
-  error.
+  triggering shape. Since the next entry, a scan response names each file that
+  parsed with an error.
 
   Costs, measured: the stripped linux/amd64 binary of the same code grows from
   16,363,682 to 20,844,706 bytes (+27%) with the new parser, and the slowest file of that census parses in 158 ms
@@ -255,8 +291,7 @@ All notable changes to codefit are documented here. The format is based on
   is still listed as not read whole in its run, but is no longer cached: the
   next scan parses that file again instead of serving a stop that may not
   happen twice. Stops the parser documents as deterministic (its soft memory
-  budget, node and stack-depth limits) stay cached. Like the rest of this
-  entry, nothing of it reaches an MCP response yet.
+  budget, node and stack-depth limits) stay cached.
 
 - **A Go string literal made only of quote characters is now reported under a
   credential name** (`#148`). `SEC-001`'s name gate read a literal by trimming
@@ -534,6 +569,54 @@ All notable changes to codefit are documented here. The format is based on
   the discarded shape as its fixture while testing something orthogonal, so the suite
   was green **because** the bug was in a fixture. That fixture now gates, with the
   reason written into the test.
+
+### Known issues
+
+Open defects, found while working on `#148` and not fixed in this tag. Each one
+says what a user observes and where the limit is declared.
+
+- **Go `SEC-001` is silent on a credential written as a concatenation, in
+  parentheses or through a conversion**
+  ([#185](https://github.com/codefit-cli/codefit/issues/185)).
+  `apiKey := "s3cr" + "3t"`, `apiKey := ("s3cr3t")` and
+  `apiKey := string("s3cr3t")` produce no finding, where `apiKey := "s3cr3t"`
+  produces one; TypeScript reports the concatenation, so the two providers differ
+  on it. A key in one of the five known API-key formats is still reported in any
+  of those shapes, by the sensor's line scan. Already declared: in `COVERAGE.md`
+  ("What SEC-001's name-and-value rule (go) never reads") and in the limit
+  `codefit-coverage` serves for Go's `SEC-001`
+  (`internal/providers/golang/capability.go`).
+- **`SEC-001` affirms design-system `*Token` names as credentials**
+  ([#186](https://github.com/codefit-cli/codefit/issues/186)). `const colorToken
+  = "#1a2b3c"`, `spacingToken = "4px"` and an object key `radiusToken: "md"` are
+  reported at `high`, confidence 1.0, in TypeScript and in Go: `token` is a
+  credential word, and a colour, a CSS length or a short word is none of the four
+  forms the value veto recognises. Declared only here. The nearest existing
+  declaration, the veto's list of values *still reported although often not a
+  secret* (`COVERAGE.md`), names short identifiers but no colour or length.
+- **Two secrets on one line are reported as one `SEC-001`**
+  ([#187](https://github.com/codefit-cli/codefit/issues/187)). The security
+  sensor keeps one finding per file, line and rule id, so
+  `var apiKey, dbPassword = "s3cr3t", "hunter2"` (Go) or
+  `const apiKey = "s3cr3t"; const dbPassword = "hunter2";` (TypeScript) returns
+  one finding, and the second secret is named nowhere in the response. The same
+  secrets on separate lines give two. Declared only here.
+- **TypeScript findings for a very large file can differ between identical runs**
+  ([#188](https://github.com/codefit-cli/codefit/issues/188)). On generated files
+  that reach the parser's memory budget, the number of `SEC-001` for one file
+  changed from run to run of the same binary over the same inputs, and depended
+  on which files were parsed before it in the same process; analysed alone, the
+  file was stable. Every count was short of the whole file. Measured with the
+  previous parser (`gotreesitter` `v0.20.2`) and not re-measured with `v0.54.0`.
+  Such a stop is now listed in `parse_incomplete` (see *Fixed*), so the response
+  says the file was not read whole; the count can still differ. Declared only
+  here.
+- **GitHub's "latest" release and `go install …@latest` still resolve to
+  `v0.2.9`**, built with Go `1.25.12` and carrying the standard-library
+  vulnerabilities closed in `v0.3.0-alpha.1` and in this tag, because both skip
+  pre-releases. Take this tag from the
+  [Releases](https://github.com/codefit-cli/codefit/releases) list; see
+  [getting started](docs/guide/getting-started.md).
 
 ## [0.3.0-alpha.1] — 2026-08-23
 

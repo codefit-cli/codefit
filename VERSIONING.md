@@ -62,6 +62,34 @@ stage" — it does **not** claim `0.1.0` is done.
 
 ## Current state
 
+- **`v0.3.0-alpha.2` — the second tag on the `0.3` line, and the first built with
+  Go `1.26.11`.** It closes no Phase 3 slice: everything in it since
+  `v0.3.0-alpha.1` is the security dimension affirming less that is false and
+  missing less that is there — `SEC-001` vetoing values whose shape proves they
+  are not a secret and matching credential names by component in TypeScript as
+  in Go, the TypeScript parser moving to `gotreesitter` `v0.54.0`, scan responses
+  naming the files the parser did not read whole, the rule engine rejecting a
+  pattern that does not parse and seeing operators — plus the Go `1.26.11`
+  minimum and a release pipeline that tests the build it publishes. Phase 3 is
+  where `v0.3.0-alpha.1` left it: `H0` and `H4` shipped, `H1` (practices) is 2 of 6
+  slices, `H2`/`H3` have not started, and `0.3.0` does not close until
+  `codefit-review-code` exists (H3). So, per the Pre-releases rule above, the next
+  tag is still a `v0.3.0-alpha.N`.
+
+  Two things a reader of this tag must not miss:
+
+  - **Eleven CALLED standard-library vulnerabilities are closed here** (Go
+    `1.26.11`; none has a `1.25.x` fix). `v0.3.0-alpha.1` and every earlier tag
+    were built with a toolchain that has them, and GitHub's "latest" release and
+    `go install …@latest` still resolve to `v0.2.9`, because both skip
+    pre-releases.
+  - **Findings move on upgrade, in both directions**: fewer `SEC-001` on file
+    paths, URLs and names that only contain a credential word, more findings in
+    TypeScript files the old parser stopped reading, and more `actionable` items
+    where a guard's result is discarded. Each is itemized in the
+    [CHANGELOG](CHANGELOG.md) `[0.3.0-alpha.2]` section, with the open defects
+    under its *Known issues*.
+
 - **`v0.3.0-alpha.1` — the first tag on the `0.3` line, and the first that carries
   Phase 3 CAPABILITY.** Everything in `v0.2.9` was `0.2`-line debt; H4 is not. Per
   the Pre-releases rule above, work toward a MINOR carries the suffix on the
