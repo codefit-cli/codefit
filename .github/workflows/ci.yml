@@ -9,6 +9,15 @@ on:
 permissions:
   contents: read
 
+# The release build path, named once. These are the build tags and targets
+# .goreleaser.yaml publishes with (builds[0].flags and goos x goarch minus
+# ignore), and release.yml carries the same RELEASE_TAGS. Steps pass tags only as
+# -tags "$RELEASE_TAGS"; internal/release's lock test fails when either list
+# drifts from .goreleaser.yaml or a step stops using it.
+env:
+  RELEASE_TAGS: grammar_subset,grammar_subset_typescript,grammar_subset_tsx
+  RELEASE_TARGETS: linux/amd64 linux/arm64 windows/amd64 darwin/arm64
+
 jobs:
   test:
     name: test & build
@@ -41,20 +50,32 @@ jobs:
         run: go vet ./...
 
       - name: go test
-        run: go test -race ./...
+        run: go test -race -count=1 ./...
+
+      - name: go vet (release build tags)
+        run: go vet -tags "$RELEASE_TAGS" ./...
+
+      - name: go test (release build tags)
+        # The published binary embeds only the grammars these tags select; the
+        # untagged run above embeds all of them. This is the suite over the build
+        # users download, with CGO off as goreleaser builds it.
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -tags "$RELEASE_TAGS" ./...
 
       - name: build without CGO
         env:
           CGO_ENABLED: "0"
         run: go build ./...
 
-      - name: cross-compile
+      - name: cross-compile (release build tags, every release target)
         env:
           CGO_ENABLED: "0"
         run: |
-          GOOS=linux   GOARCH=amd64 go build -o /dev/null ./cmd/codefit
-          GOOS=linux   GOARCH=arm64 go build -o /dev/null ./cmd/codefit
-          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/codefit
+          for target in $RELEASE_TARGETS; do
+            echo "building ./cmd/codefit for $target"
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "$RELEASE_TAGS" -o /dev/null ./cmd/codefit
+          done
 
       - name: self-audit (codefit audits its own code)
         # MCP-first: there is no audit CLI. The dogfooding gate is a Go

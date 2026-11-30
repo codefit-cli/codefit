@@ -837,6 +837,40 @@ It is a JSON contract change for every consumer of `codefit-scan-db`, so it gets
 rather than riding on an unrelated change. The issue holds the reproduction and the expected
 shape; this entry only orders it.
 
+### P0-16 — CLOSED, in part (`release-v0.3.0-alpha.2`) — the published binary was built in a shape CI never tested — remaining half: the release test job is unexercised until the first tag, and "latest" still resolves to `v0.2.9`
+
+**The debt, which no document recorded until now.** `.github/workflows/release.yml` ran only
+`goreleaser release --clean` on a tag push: no vet, no tests. goreleaser builds `./cmd/codefit`
+with the build tags `grammar_subset,grammar_subset_typescript,grammar_subset_tsx`, which embed
+only the TypeScript and TSX grammars, and publishes `darwin/arm64` among its four targets.
+`ci.yml` tested an untagged build, which embeds every grammar, and cross-compiled three targets,
+not `darwin/arm64`. So every release up to and including `v0.3.0-alpha.1` shipped a binary whose
+exact build no test had run against.
+
+**Measured before closing it, not assumed** (on `main` @ `dcbbba9`): the tags change what is
+compiled (the grammars package goes from 151 Go files and 206 embedded grammars to 29 and 2, and
+the `linux/amd64` binary from 49 MB to 30 MB); under them, `go vet` and the full suite pass with
+the same 3591 passing and 3 skipped tests and subtests as the untagged run, and all four targets build. The
+gap had not hidden a failure yet; it would have hidden the next one.
+
+**What closes it.** `ci.yml` names the release tags and targets once, in a workflow-level env,
+and on every PR and push to `main` vets and tests (`-count=1`, CGO off) under those tags and
+builds `./cmd/codefit` for all four targets with them. `release.yml` gained a test job, under
+the same tags and Go version, that the goreleaser job `needs`, so a red suite publishes nothing.
+A lock test (`internal/release`) reads `.goreleaser.yaml`, the `Makefile` `TAGS` and both
+workflows, and fails when a tag or target list drifts, when a step passes tags other than
+through that env, or when the publishing job stops needing the test job.
+
+**What remains.**
+
+1. **The release test job is first exercised by the next tag push.** A workflow that runs only on
+   a tag cannot run on a PR; until a tag runs it, its only evidence is the lock test and a YAML
+   parse. Check the first tagged run's test job before trusting it.
+2. **GitHub "latest" and `go install …@latest` still resolve to `v0.2.9`**, built with Go
+   `1.25.12` and carrying the standard-library vulnerabilities `docs/guide/getting-started.md`
+   lists. Pre-releases do not move either pointer. A `v0.2.10` security patch (the Go bump alone,
+   on a branch from `v0.2.9`) is planned to move them; it is not done.
+
 ---
 
 ## P1 — the user cannot tell how far codefit reaches

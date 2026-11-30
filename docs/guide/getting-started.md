@@ -11,30 +11,32 @@ correct version and needs no Go toolchain.
 
 ### Option A — download the release binary (recommended)
 
-> **Take `v0.3.0-alpha.1` or newer, and read this before clicking "latest".**
+> **Take `v0.3.0-alpha.2` or newer, and read this before clicking "latest".**
 > GitHub's `/releases/latest` link **hides pre-releases**, so today it still points at
 > **`v0.2.9`** — and `v0.2.9` was built with Go `1.25.12`, a toolchain carrying **four
 > standard-library vulnerabilities that codefit's own code calls** (`net/url`,
-> `crypto/tls`, `encoding/asn1`, `net/http`). They are closed in `v0.3.0-alpha.1`,
-> along with `GO-2026-5024` in `golang.org/x/sys` that shipped inside the Windows
+> `crypto/tls`, `encoding/asn1`, `net/http`). They are closed from `v0.3.0-alpha.1`
+> on, along with `GO-2026-5024` in `golang.org/x/sys` that shipped inside the Windows
 > binary. Pick the newest tag from the full
 > [Releases](https://github.com/codefit-cli/codefit/releases) list, not the "latest"
 > shortcut.
 >
-> **No release yet carries the fixes for eleven more standard-library
-> vulnerabilities, all closed in Go `1.26.11`.** They are separate from the four
-> above: codefit's code calls them too, and they were published from October 2026
-> on against Go `1.25.13`, the version `v0.3.0-alpha.1` was built with (`net/http`,
-> `crypto/tls`, `crypto/x509`, `net/textproto`). None of them has a `1.25.x` fix.
-> `main` requires Go `1.26.11`, but no tag has been cut from it yet. Until one is,
-> the way to get those fixes is building `main` from a checkout with `make build`,
-> on any local Go except `1.27.0`–`1.27.3` (with the default `GOTOOLCHAIN=auto`, an
-> older one fetches `go1.26.11`; see Option B for why `1.27.0`–`1.27.3` are not
-> enough).
+> **`v0.3.0-alpha.2` is the first tag that also carries the fixes for eleven more
+> standard-library vulnerabilities, all closed in Go `1.26.11`.** They are separate
+> from the four above: codefit's code calls them too, and they were published from
+> October 2026 on against Go `1.25.13`, the version `v0.3.0-alpha.1` was built with
+> (`net/http`, `crypto/tls`, `crypto/x509`, `net/textproto`). None of them has a
+> `1.25.x` fix, so `v0.3.0-alpha.1` still carries them; the release workflow builds
+> `v0.3.0-alpha.2` with Go `1.26.11`. Building `main` from a checkout with
+> `make build` gets the same fixes, on any local Go except `1.27.0`–`1.27.3` (with
+> the default `GOTOOLCHAIN=auto`, an older one fetches `go1.26.11`; see Option B for
+> why `1.27.0`–`1.27.3` are not enough).
 >
 > `alpha` marks the phase, not the stability: it means Phase 3 is underway and `0.3.0`
 > has not closed. What ships is gated the same way every release is — build, vet, race
-> tests, lint, `govulncheck` and a four-target cross-compile.
+> tests, lint, `govulncheck` and a four-target cross-compile — and, from
+> `v0.3.0-alpha.2` on, vet and the full test suite also run under the build tags the
+> release binary is built with, in CI and in the release workflow before it publishes.
 
 Grab the archive for your platform from the
 [Releases](https://github.com/codefit-cli/codefit/releases) page. This is the
