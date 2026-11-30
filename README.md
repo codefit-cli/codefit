@@ -349,11 +349,18 @@ Verify the download against `checksums.txt` from the release —
 `sha256sum -c checksums.txt` (Linux), `shasum -a 256 -c checksums.txt` (macOS), or
 `Get-FileHash codefit_<version>_windows_amd64.zip -Algorithm SHA256` (Windows PowerShell).
 
-### Option B — `go install` (needs Go 1.25+)
+### Option B — `go install` (needs Go 1.26.11+)
 
 ```bash
 go install github.com/codefit-cli/codefit/cmd/codefit@latest
 ```
+
+`go.mod` declares `go 1.26.11`, which closes standard-library vulnerabilities
+codefit's code calls (see the [CHANGELOG](CHANGELOG.md) `[0.2.10]` entry). With the
+default `GOTOOLCHAIN=auto`, an older local Go downloads `go1.26.11` and builds with it;
+with `GOTOOLCHAIN=local`, it refuses to build. A newer Go builds with itself, so on the
+1.27 line use `1.27.4` or later: `1.27.0`–`1.27.3` still carry some of those
+vulnerabilities.
 
 Heads up: this reports its version as `0.1.0-dev (commit none, built unknown)` because
 `go install` does not embed release metadata — the version is injected by ldflags only

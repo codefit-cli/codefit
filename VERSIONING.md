@@ -62,6 +62,23 @@ stage" — it does **not** claim `0.1.0` is done.
 
 ## Current state
 
+- **`v0.2.10` — a security PATCH, and the first tag cut from a maintenance branch
+  instead of `main`.** It has no source, rule or output change relative to `v0.2.9`:
+  it is a Go toolchain and dependency bump, plus the workflow pins and triggers and
+  the documentation that go with it. The minimum Go rises from `1.25.0` to `1.26.11`
+  and `golang.org/x/sys` moves to `v0.44.0`, closing fifteen standard-library
+  vulnerabilities codefit's code calls, eleven of which have no `1.25.x` fix (see the
+  [CHANGELOG](CHANGELOG.md) `[0.2.10]` section). No phase closes; the phase state
+  recorded for `v0.2.9` below holds at this tag.
+
+  **Why a branch and not `main`:** of the `0.3.0` pre-releases, only `v0.3.0-alpha.2`
+  carries all of these fixes (`v0.3.0-alpha.1`, built with `go1.25.13`, still carries
+  the eleven fixed only on the 1.26 line), but GitHub's "latest" release and
+  `go install …@latest` skip pre-releases and resolved to `v0.2.9`. `main` carries
+  `0.3.0` work, which does not belong in a `0.2` PATCH, so `release/v0.2.x` was cut
+  from the `v0.2.9` tag and the bump merged there through a pull request with CI
+  running on that branch.
+
 - **`v0.2.9` — a PATCH: no phase closes here.** The `0.2` line again, and the honest
   reason is that nothing landed since `v0.2.8` is Phase 3 capability: `codefit-coverage`
   became an index that serves prose by id (ADRs 0076–0078), `SEC-001` stopped affirming a
@@ -440,3 +457,9 @@ git push origin v0.1.0
 # Verify the build embeds it:
 make build && ./bin/codefit version   # → codefit v0.1.0 (commit …, built …)
 ```
+
+One tag so far was not cut from `main`: **`v0.2.10`** is an annotated tag on the
+`release/v0.2.x` commit that merged its pull request (the maintenance branch was cut
+from the `v0.2.9` tag), with that branch's CI green, because `main` already carried
+`0.3.0` work. That records
+what was done for that patch; it is not a general maintenance-branch policy.
