@@ -16,6 +16,59 @@ All notable changes to codefit are documented here. The format is based on
 
 Nothing yet.
 
+## [0.2.10] — 2026-11-30
+
+A security patch on the `0.2` line. **This tag is cut from the `release/v0.2.x`
+maintenance branch** (branched from the `v0.2.9` tag), not from `main`, and it carries
+**no source, rule or output change relative to `v0.2.9`**: a Go toolchain and
+dependency bump, plus the workflow pins and triggers and the documentation that go
+with it. Of the `0.3.0` pre-releases, only `v0.3.0-alpha.2` contains all of these
+fixes (plus later work); `v0.3.0-alpha.1`, built with `go1.25.13`, closed the four
+fixed in `go1.25.13` and still carries the eleven fixed only on the 1.26 line. This
+tag exists because GitHub's "latest" release and `go install …@latest` skip
+pre-releases and resolved to `v0.2.9`.
+
+### Security
+- **⚠️ Minimum Go raised in a patch release: `go 1.25.0` → `go 1.26.11`**, closing
+  **fifteen standard-library vulnerabilities codefit's code calls**. The `toolchain
+  go1.25.12` line is removed (the `go` line makes it redundant), and the release and
+  CI workflows pin `1.26.11`.
+  - Eleven are fixed only on the 1.26 line: `GO-2026-6603`, `GO-2026-6605`,
+    `GO-2026-6610`, `GO-2026-6611`, `GO-2026-6612`, `GO-2026-6613` and `GO-2026-6617`
+    (`net/http`), `GO-2026-6607` (`crypto/tls`) and `GO-2026-6608` (`net/textproto`),
+    fixed in `go1.26.9`; `GO-2026-6809` (`crypto/x509`), fixed in `go1.26.10`;
+    `GO-2026-6859` (`net/http`), fixed in `go1.26.11`.
+  - Four are fixed in `go1.25.13`: `GO-2026-6218` (`net/url`), `GO-2026-6090`
+    (`crypto/tls`), `GO-2026-5972` (`encoding/asn1`) and `GO-2026-5026` (`net/http`).
+
+  **Why the minimum Go rises in a patch release:** for each of the eleven, the first
+  fixed release `govulncheck` names is a 1.26 release; none has a `1.25.x` fix, so no
+  1.25 toolchain closes them.
+
+  The same scan also reports, without a call from codefit's code: three in imported
+  packages (`GO-2026-6609`, `GO-2026-6089` in `net/http`; `GO-2026-6604` in `os`,
+  Windows only) and four in standard-library packages codefit does not import
+  (`GO-2026-6599`, `GO-2026-6600`, `GO-2026-6091` in `html/template`; `GO-2026-6088` in
+  `encoding/xml`), all closed by the same move. **`golang.org/x/sys` `v0.41.0` →
+  `v0.44.0`** closes `GO-2026-5024` (`golang.org/x/sys/windows`, Windows only), which
+  is a required module only: the vulnerable package is not in the build, not even
+  for `windows/amd64`.
+
+  **What this means when you build codefit:**
+  - **Local Go older than `1.26.11`**, default `GOTOOLCHAIN=auto`: it downloads
+    `go1.26.11` through the Go module proxy and builds with it.
+  - **Older Go with `GOTOOLCHAIN=local`**: the build is refused —
+    `go: go.mod requires go >= 1.26.11 (running go 1.25.13; GOTOOLCHAIN=local)`.
+  - **Newer Go**: it builds with itself. **Go `1.27.0`–`1.27.3` stays exposed**:
+    built with `go1.27.0`, this tree is affected by ten of the called vulnerabilities;
+    with `go1.27.3`, by one (`GO-2026-6859`, fixed in `go1.27.4`). Use a 1.26 release
+    at `1.26.11` or later, or `1.27.4` or later.
+
+  Measured with `govulncheck` v1.10.0 (run through `go run`, release build tags
+  included): `v0.2.9` analysed with `go1.25.12`, the toolchain it pins, reports the
+  fifteen called vulnerabilities above; this tree analysed with `go1.26.11` reports
+  `No vulnerabilities found`, for the host and for `windows/amd64`.
+
 ## [0.2.9] — 2026-08-18
 
 ### Changed
