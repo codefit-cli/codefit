@@ -12,12 +12,15 @@ correct version and needs no Go toolchain.
 ### Option A — download the release binary (recommended)
 
 > **Take `v0.3.0-alpha.2` or newer, and read this before clicking "latest".**
-> GitHub's `/releases/latest` link **hides pre-releases**, so today it still points at
-> **`v0.2.9`** — and `v0.2.9` was built with Go `1.25.12`, a toolchain carrying **four
-> standard-library vulnerabilities that codefit's own code calls** (`net/url`,
-> `crypto/tls`, `encoding/asn1`, `net/http`). They are closed from `v0.3.0-alpha.1`
-> on, along with `GO-2026-5024` in `golang.org/x/sys` that shipped inside the Windows
-> binary. Pick the newest tag from the full
+> GitHub's `/releases/latest` link **hides pre-releases**, so it points at **`v0.2.10`**
+> (published 2026-12-02): a security patch on the `0.2` line with no source, rule or
+> output change relative to `v0.2.9`, built with Go `1.26.11`, which closes every
+> standard-library vulnerability named on this page — but it carries none of the `0.3`
+> work. Until `v0.2.10`, "latest" pointed at `v0.2.9`, built with Go `1.25.12`, a
+> toolchain carrying **four standard-library vulnerabilities that codefit's own code
+> calls** (`net/url`, `crypto/tls`, `encoding/asn1`, `net/http`). They are closed from
+> `v0.3.0-alpha.1` on, along with `GO-2026-5024` in `golang.org/x/sys` that shipped
+> inside the Windows binary. For the `0.3` line, pick the newest tag from the full
 > [Releases](https://github.com/codefit-cli/codefit/releases) list, not the "latest"
 > shortcut.
 >
@@ -58,7 +61,7 @@ Verify the download against `checksums.txt` from the release —
 `sha256sum -c checksums.txt` (Linux), `shasum -a 256 -c checksums.txt` (macOS), or
 `Get-FileHash codefit_<version>_windows_amd64.zip -Algorithm SHA256` (Windows PowerShell).
 
-### Option B — `go install` (needs Go 1.25+)
+### Option B — `go install` (needs Go 1.26.11+)
 
 ```bash
 go install github.com/codefit-cli/codefit/cmd/codefit@latest
@@ -71,13 +74,12 @@ identical** to the release. For the tagged version, download from
 [Releases](https://github.com/codefit-cli/codefit/releases) — the full list, since the
 "latest" shortcut hides pre-releases — or build from a checkout with `make build`.
 
-Which Go compiles that binary matters: its standard library goes inside it. Today
-`@latest` resolves to `v0.2.9` (the module proxy skips pre-release tags), which
-asks only for Go 1.25 and builds with whatever Go you have — so run it on a Go 1.26
-release at `1.26.11` or later, or on `1.27.4` or later. Not on `1.27.0`–`1.27.3`:
-those, like every 1.26 release before `1.26.11`, carry standard-library
-vulnerabilities codefit's code calls. `main` declares `go 1.26.11`, and a version
-that carries that line behaves like a checkout build of `main` (`make build`):
+Which Go compiles that binary matters: its standard library goes inside it.
+`@latest` resolves to `v0.2.10` (the module proxy skips pre-release tags; before
+`v0.2.10`, it resolved to `v0.2.9`, which asked only for Go 1.25). `v0.2.10` and
+`main` both declare `go 1.26.11`, which closes the standard-library vulnerabilities
+codefit's code calls, so for `go install …@latest` your local Go behaves as it does
+for a checkout build of `main` (`make build`):
 
 - **local Go older than 1.26.11**, default `GOTOOLCHAIN=auto`: it downloads and
   builds with `go1.26.11`;
@@ -85,8 +87,6 @@ that carries that line behaves like a checkout build of `main` (`make build`):
   must be `1.27.4` or later to be free of those vulnerabilities;
 - **older Go with `GOTOOLCHAIN=local`**: the build is refused (`requires go >=
   1.26.11 (running go …; GOTOOLCHAIN=local)`).
-
-`@latest` reaches that line only once a non-pre-release tag is cut from `main`.
 
 ### Verify the install
 

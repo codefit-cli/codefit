@@ -62,6 +62,23 @@ stage" — it does **not** claim `0.1.0` is done.
 
 ## Current state
 
+- **`v0.2.10` — a security PATCH, and the first tag cut from a maintenance branch
+  instead of `main`.** Published 2026-12-02, it is GitHub's "latest" release, and
+  `go install …@latest` resolves to it (both skip pre-releases). It lives on
+  `release/v0.2.x`, cut from the `v0.2.9` tag, and is not part of `main`'s history.
+  It has no source, rule or output change relative to `v0.2.9`: the minimum Go rises
+  from `1.25.0` to `1.26.11` and `golang.org/x/sys` moves to `v0.44.0`, closing
+  fifteen standard-library vulnerabilities codefit's code calls, eleven of which have
+  no `1.25.x` fix (see the [CHANGELOG](CHANGELOG.md) `[0.2.10]` section). `main`
+  already carried the same move (since `v0.3.0-alpha.2`). No phase closes: the
+  tag's code is `v0.2.9`'s, so the phase state recorded for `v0.2.9` below holds
+  for it.
+
+  **Why a branch and not `main`:** `main` carries `0.3.0` work, which does not belong
+  in a `0.2` PATCH, and only a non-pre-release tag moves "latest" and `@latest` off
+  `v0.2.9`. Cutting this patch from a maintenance branch records what was done for it;
+  it is not a general maintenance-branch policy.
+
 - **`v0.3.0-alpha.2` — the second tag on the `0.3` line, and the first built with
   Go `1.26.11`.** It closes no Phase 3 slice: everything in it since
   `v0.3.0-alpha.1` is the security dimension affirming less that is false and
@@ -80,9 +97,9 @@ stage" — it does **not** claim `0.1.0` is done.
 
   - **Eleven CALLED standard-library vulnerabilities are closed here** (Go
     `1.26.11`; none has a `1.25.x` fix). `v0.3.0-alpha.1` and every earlier tag
-    were built with a toolchain that has them, and GitHub's "latest" release and
-    `go install …@latest` still resolve to `v0.2.9`, because both skip
-    pre-releases.
+    were built with a toolchain that has them. GitHub's "latest" release and
+    `go install …@latest` skip pre-releases, so they resolved to `v0.2.9` until
+    `v0.2.10` (above), which carries the same fixes.
   - **Findings move on upgrade, in both directions**: fewer `SEC-001` on file
     paths, URLs and names that only contain a credential word, more findings in
     TypeScript files the old parser stopped reading, and more `actionable` items
