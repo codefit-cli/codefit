@@ -837,7 +837,7 @@ It is a JSON contract change for every consumer of `codefit-scan-db`, so it gets
 rather than riding on an unrelated change. The issue holds the reproduction and the expected
 shape; this entry only orders it.
 
-### P0-16 — CLOSED, in part (`release-v0.3.0-alpha.2`) — the published binary was built in a shape CI never tested — remaining half: the release test job is unexercised until the first tag, and "latest" still resolves to `v0.2.9`
+### P0-16 — CLOSED, in part (`release-v0.3.0-alpha.2`) — the published binary was built in a shape CI never tested — remaining half: the release test job is unexercised until the first tag ("latest" moved off `v0.2.9` with `v0.2.10`)
 
 **The debt, which no document recorded until now.** `.github/workflows/release.yml` ran only
 `goreleaser release --clean` on a tag push: no vet, no tests. goreleaser builds `./cmd/codefit`
@@ -866,10 +866,10 @@ through that env, or when the publishing job stops needing the test job.
 1. **The release test job is first exercised by the next tag push.** A workflow that runs only on
    a tag cannot run on a PR; until a tag runs it, its only evidence is the lock test and a YAML
    parse. Check the first tagged run's test job before trusting it.
-2. **GitHub "latest" and `go install …@latest` still resolve to `v0.2.9`**, built with Go
-   `1.25.12` and carrying the standard-library vulnerabilities `docs/guide/getting-started.md`
-   lists. Pre-releases do not move either pointer. A `v0.2.10` security patch (the Go bump alone,
-   on a branch from `v0.2.9`) is planned to move them; it is not done.
+2. **Done: GitHub "latest" and `go install …@latest` resolve to `v0.2.10`** (published
+   2026-12-02), the Go bump alone on `release/v0.2.x`, a branch from `v0.2.9`; see the
+   CHANGELOG `[0.2.10]` entry. Until then they resolved to `v0.2.9`, built with Go `1.25.12`;
+   pre-releases do not move either pointer.
 
 ---
 

@@ -16,7 +16,47 @@ All notable changes to codefit are documented here. The format is based on
 
 Nothing yet.
 
-## [0.3.0-alpha.2] — 2026-11-29
+## [0.2.10] — 2026-12-02
+
+A security patch on the `0.2` line, **cut from the `release/v0.2.x` maintenance
+branch** (branched from the `v0.2.9` tag) **and not part of `main`'s history**: the
+tagged commit is not an ancestor of `main`, and this entry records the release, not a
+change to `main`. `main` already carries the same move: `go 1.26.11` with no
+`toolchain` line since `v0.3.0-alpha.2`, and `golang.org/x/sys` `v0.44.0` since
+`v0.3.0-alpha.1`. Relative to `v0.2.9`, the tag has **no source, rule or output
+change**: a Go toolchain and dependency bump, plus the workflow pins and triggers and
+the documentation that go with it. It is GitHub's "latest" release, and
+`go install …@latest` resolves to it. The full entry is the first one in the
+[CHANGELOG at the tag](https://github.com/codefit-cli/codefit/blob/v0.2.10/CHANGELOG.md),
+where it is dated 2026-11-30, the day the patch was merged into the branch; the tag
+was published on 2026-12-02.
+
+### Security
+- **⚠️ Minimum Go raised in a patch release: `go 1.25.0` → `go 1.26.11`**, closing
+  **fifteen standard-library vulnerabilities codefit's code calls**. Eleven are fixed
+  only on the 1.26 line (the eleven listed under `[0.3.0-alpha.2]` below); none has a
+  `1.25.x` fix, which is why the minimum rises in a patch release. Four are fixed in
+  `go1.25.13`: `GO-2026-6218` (`net/url`), `GO-2026-6090` (`crypto/tls`),
+  `GO-2026-5972` (`encoding/asn1`) and `GO-2026-5026` (`net/http`).
+  `golang.org/x/sys` `v0.41.0` → `v0.44.0` closes `GO-2026-5024`
+  (`golang.org/x/sys/windows`, Windows only), a required module whose vulnerable
+  package is not in the build. The `toolchain go1.25.12` line is removed, the release
+  and CI workflows pin `1.26.11`, and CI also runs for `release/**`.
+
+  **What this means when you build `v0.2.10` from source** (`go install …@latest`
+  or a checkout of the tag):
+  - **Local Go older than `1.26.11`**, default `GOTOOLCHAIN=auto`: it downloads
+    `go1.26.11` through the Go module proxy and builds with it.
+  - **Older Go with `GOTOOLCHAIN=local`**: the build is refused
+    (`go.mod requires go >= 1.26.11`).
+  - **Newer Go**: it builds with itself. **Go `1.27.0`–`1.27.3` stays exposed**; use
+    a 1.26 release at `1.26.11` or later, or `1.27.4` or later.
+
+  Measured before tagging, as the entry at the tag records: `govulncheck` v1.10.0
+  reports the fifteen called vulnerabilities for `v0.2.9` analysed with `go1.25.12`,
+  and `No vulnerabilities found` for the `v0.2.10` tree analysed with `go1.26.11`.
+
+## [0.3.0-alpha.2] — 2026-11-30
 
 **Second tag on the `0.3` line, and the first built with Go `1.26.11`.** No
 Phase 3 slice closes here: `H1` (practices) is still 2 of 6 slices and `H2`/`H3`
@@ -67,7 +107,9 @@ are listed under *Known issues* at the end of this section.
   `go1.26.11`. `go install …@latest` and GitHub's "latest" release still resolve
   to `v0.2.9` (both skip pre-release tags), which declares `go 1.25.0` and
   builds with your local Go, so this change reaches `@latest` only once a
-  non-pre-release tag is cut.
+  non-pre-release tag is cut. *(Update, 2026-12-02: since `v0.2.10`, both resolve
+  to `v0.2.10`, which declares `go 1.26.11` and carries these fixes; see
+  `[0.2.10]` above.)*
 
 ### Changed
 - **The release build path is tested before a tag publishes.** The published
@@ -616,7 +658,10 @@ says what a user observes and where the limit is declared.
   vulnerabilities closed in `v0.3.0-alpha.1` and in this tag, because both skip
   pre-releases. Take this tag from the
   [Releases](https://github.com/codefit-cli/codefit/releases) list; see
-  [getting started](docs/guide/getting-started.md).
+  [getting started](docs/guide/getting-started.md). *(Update, 2026-12-02: since
+  `v0.2.10`, both resolve to `v0.2.10`, which carries these standard-library
+  fixes. Neither ever selects a pre-release, so installing this tag still means
+  naming it.)*
 
 ## [0.3.0-alpha.1] — 2026-08-23
 
