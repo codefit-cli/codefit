@@ -126,8 +126,65 @@ type ScanAllResponse struct {
 	// unaudited ones (review/complexity/tests, and db when it did not run) as null —
 	// an honest statement that the dimension exists but was not measured. The score
 	// reflects deterministic AFFIRMATIONS only, not mapped surface.
-	Score    scoring.ScoreSummary `json:"score"`
-	Baseline BaselineDelta        `json:"baseline"`
+	Score scoring.ScoreSummary `json:"score"`
+	// Blocked is codefit-scan-security's `blocked`, reported by scan-all: true
+	// when the security findings of THIS run hold a critical that
+	// scoring.IsBlocked counts. It is computed by that same core function over
+	// the security sensor's own result (secRes.Findings) — never re-implemented
+	// here, never read back off the rendered buckets — so for the same files
+	// scan-all and scan-security cannot disagree.
+	//
+	// The key is ALWAYS present (no omitempty): an absent `blocked` is read by
+	// an agent as "not blocked", which is exactly the false all-clear this
+	// field closes — the tool description and the generated skill told agents
+	// to read it before any response carried it.
+	//
+	// Census of the paths on which HandleScanAll builds a response, and what
+	// `blocked` says on each:
+	//
+	//   - full scan, security measured: true/false over every auditable file.
+	//   - scoped scan (changed_files): true/false over the scanned slice only.
+	//     scope.mode is "partial" and scope.note names `blocked`, so a false
+	//     here is "no critical in that slice", never "no critical".
+	//   - requested paths never reached: they are listed in scope.unmatched;
+	//     `blocked` says nothing about them.
+	//   - files not parsed whole: `blocked` covers what the parser read; the
+	//     files are named in security.parse_incomplete and counted in
+	//     scope.parse_incomplete.
+	//   - finding cache warm or cold: `blocked` is computed after the sensor
+	//     returns, from whatever it returns; cold and warm sensor results are
+	//     locked byte-identical by the sensor's own cache tests. The cache key
+	//     not covering the recognized authz helpers is a separate defect (S3 of
+	//     false-all-clears), and `blocked` inherits whatever the cache serves.
+	//   - budget withholding, including a response still over budget after
+	//     withholding everything it may: unchanged — decided in buildScanAll over
+	//     the complete result, before rendering.
+	//   - security NOT measured (no security provider resolves for the
+	//     language; the db dimension ran on its own): null — scan-all's
+	//     convention for "not measured", the same as summary.security and
+	//     score.by_dimension.security — with security.measured=false and
+	//     security.note saying why. Never false: false would claim the code was
+	//     looked at.
+	//   - every error return (config, baseline, scope validation, missing
+	//     weights, nothing measurable, baseline save): no response at all.
+	//
+	// What `blocked` does NOT reflect (declared, not hidden):
+	//
+	//   - a critical a human ACCEPTED in the baseline, or consented, still
+	//     blocks: nothing in production sets Finding.Baselined or
+	//     Finding.Suppressed, so scoring.IsBlocked never sees the acceptance.
+	//     That is scan-security's behaviour too; making acceptance unblock is a
+	//     separate change made in both tools at once (S2 of the false-all-clears
+	//     feature).
+	//   - an agent's persisted `vulnerable` verdict, at any severity: it reaches
+	//     the score (verdictFindings) and never `blocked`, which stays reserved
+	//     for what codefit affirms deterministically (PRD §18).
+	//   - the db dimension and the code×schema cross: scoring.IsBlocked reads
+	//     the security dimension only.
+	//   - a security finding re-weighted below critical by path_criticality
+	//     (test, example) does not block.
+	Blocked  *bool         `json:"blocked"`
+	Baseline BaselineDelta `json:"baseline"`
 	// Budget declares the response's own byte budget and whether anything was
 	// withheld to meet it. ALWAYS present, including when nothing was withheld: an
 	// agent must be able to tell a complete list from a cut one by reading the
@@ -753,6 +810,7 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 		Scope:    block,
 		Summary:  summary,
 		Score:    score,
+		Blocked:  blockedFor(secRan, secRes),
 		Baseline: delta,
 		Actionable: ActionableSection{
 			Count: len(actionable),
@@ -773,6 +831,19 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 		Security: securitySection(secRan, req.Language, helpers, secRes, dbRan),
 		DB:       dbSection,
 	}, actionable, diff.Next, nil
+}
+
+// blockedFor is ScanAllResponse.Blocked (see the field for the census): nil
+// when the security dimension did not run — not measured, never false — and
+// otherwise scoring.IsBlocked over the security sensor's RAW findings, the
+// exact call codefit-scan-security makes. Not the scored set: that one also
+// carries agents' verdicts, which must never block.
+func blockedFor(secRan bool, secRes findings.SensorResult) *bool {
+	if !secRan {
+		return nil
+	}
+	blocked := scoring.IsBlocked(secRes.Findings)
+	return &blocked
 }
 
 // distinctCanon returns the canonical, deduplicated form of paths (D3's

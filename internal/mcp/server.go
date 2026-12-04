@@ -57,6 +57,10 @@ func NewServer() *mcpsdk.Server {
 			"A partial run declares itself in the `scope` block (mode/audited/auditable_total/unmatched, and findings, score and `blocked` then describe only those files), never proposes pruning a baseline "+
 			"item in a file it did not open, and leaves the db dimension NOT MEASURED (by_dimension.db null) unless a configured schema path is in scope. "+
 			"When no security provider resolves for `language`, `by_dimension.security` is also null and the `security` section (Measured/note) explains why — the db dimension may still be measured on its own. "+
+			"`blocked` is codefit-scan-security's gate, computed by the same rule over this run's security findings: true when a critical security finding is present "+
+			"(one re-weighted below critical on a test or example path does not count; db findings never block). It covers only what was measured: under changed_files the audited slice "+
+			"(read `scope`), and it is `null` — not measured, never read it as false — when `security.measured` is false. "+
+			"A critical a human accepted in the baseline STILL blocks today, here and in codefit-scan-security: acceptance does not unblock yet. "+
 			"`summary` is PER DIMENSION and every count declares which dimension it counted: `summary.security` (endpoints, deterministic_findings, surface_items, certain_concerns) and `summary.db` "+
 			"(schema_sources, deterministic_findings, surface_items), plus `summary.totals` — the cross-dimension roll-up of only the units that mean the same thing in both (deterministic_findings, "+
 			"surface_items; never endpoints, a table has no route). A sub-block is `null` when that dimension was NOT MEASURED — null is not zero: zero means codefit looked and found nothing, null "+

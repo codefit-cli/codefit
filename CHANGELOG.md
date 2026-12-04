@@ -14,7 +14,24 @@ All notable changes to codefit are documented here. The format is based on
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+- **`codefit-scan-all` now reports `blocked`.** The `codefit-scan-all` tool description and
+  the skill `codefit init` generates both told the agent how to read `blocked` from a
+  scan-all response, and no scan-all response carried the key. An agent reads an absent
+  `blocked` as "not blocked", so a project holding a critical security finding read as clean
+  through codefit's main entry point, while `codefit-scan-security` over the same files said
+  `blocked: true`. scan-all now returns `blocked`, computed by the same rule
+  (`scoring.IsBlocked`) over the run's security findings, so the two tools agree for the same
+  files. The key is always present: `true` or `false` when the security dimension was
+  measured — over the audited slice only under `changed_files`, as `scope` already declares —
+  and `null` when it was not (no security provider for the `language`;
+  `security.measured: false`), never a `false` that would claim the code was looked at. An
+  agent's `vulnerable` verdict still lowers the score and never blocks. Every response grows
+  by 15–16 bytes (`"blocked":false,`).
+  **Declared limit:** a critical a human accepted in the baseline still reports
+  `blocked: true`, in both tools — nothing sets the acceptance where the blocking rule reads
+  it. Making acceptance unblock, in both tools at once, is a separate change
+  ([roadmap P0-17](docs/roadmap.md)).
 
 ## [0.2.10] — 2026-12-02
 

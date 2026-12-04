@@ -871,6 +871,27 @@ through that env, or when the publishing job stops needing the test job.
    CHANGELOG `[0.2.10]` entry. Until then they resolved to `v0.2.9`, built with Go `1.25.12`;
    pre-releases do not move either pointer.
 
+### P0-17 — CLOSED, in part (`false-all-clears`, S1) — `codefit-scan-all` never carried the `blocked` its own description told agents to read — remaining half: accepting a critical does not unblock it, in either tool
+
+**The defect.** The `codefit-scan-all` tool description and the skill `codefit init`
+generates both explained how to read `blocked` from a scan-all response; no scan-all
+response carried the key. An agent reads an absent `blocked` as "not blocked", so a project
+holding a critical security finding read as clean through the main entry point while
+`codefit-scan-security` over the same files said `blocked: true`.
+
+**What closes it.** scan-all returns `blocked`, computed by `scoring.IsBlocked` over the
+run's security findings — the call scan-security makes — and `null` when the security
+dimension was not measured. Its census of response paths, and what it does not reflect, is
+the doc comment on `ScanAllResponse.Blocked`.
+
+**What remains.** The design says a critical accepted in the baseline, or consented, does
+not block. Nothing in production sets `Finding.Baselined` or `Finding.Suppressed`, so
+`scoring.IsBlocked` never sees an acceptance, and both tools keep reporting
+`blocked: true` after a human accepts. Fixing it changes `codefit-scan-security`'s output as
+well as scan-all's, so it is its own change (S2 of `false-all-clears`), made in both tools
+at once; `TestScanAllBlocked_AcceptedCriticalStillBlocksToday` locks today's behaviour until
+then, so the change cannot happen in one tool by accident.
+
 ---
 
 ## P1 — the user cannot tell how far codefit reaches
