@@ -2,11 +2,14 @@ package cache
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/codefit-cli/codefit/internal/core/findings"
 )
@@ -68,6 +71,25 @@ type Cache struct {
 	// directory: a run under another setting is a miss, never a reason to prune
 	// the entries the usual setting wrote.
 	Settings string
+	// AuthzHelpers is the set of project-registered authorization helper names
+	// the provider recognized in this run, on top of its built-in set (ADR 0013;
+	// false-all-clears S3). The same bytes analysed with a helper registered and
+	// without it give different answers — "a known authz helper was detected"
+	// or not — so the set is part of every KEY: a result computed while a helper
+	// was registered is never served after it is unregistered, which would make
+	// an endpoint nothing recognizes as guarded read as guarded.
+	//
+	// It is read as a SET, the way the providers read it (they store the names
+	// in a map): order and repetition do not change the key; any other
+	// difference, whitespace included, does. The sensor sets it after Open from
+	// the helpers its provider was built with; nil means none. Like Settings, it
+	// is deliberately not part of the generation directory.
+	//
+	// What it does NOT cover: helpers a provider learns any other way. The
+	// built-in helper list lives in the binary and is covered by Analyzer; a
+	// provider built with helpers the sensor was not told about keys as if
+	// there were none.
+	AuthzHelpers []string
 }
 
 // Open builds a cache under dir bound to the RUNNING analyzer's identity. It
@@ -91,10 +113,10 @@ func Open(dir string) (*Cache, error) {
 }
 
 // Key is the entry key for a file: the SHA-256 of the analyzer identity, the
-// analyzer's run-time settings, the file's project-relative path and the file's
-// content.
+// analyzer's run-time settings, the set of recognized authorization helpers,
+// the file's project-relative path and the file's content.
 //
-// All four are named because all four can change the answer (spec R2):
+// All five are named because all five can change the answer (spec R2):
 //
 //   - the ANALYZER, because the rules, the detectors, the parser and the surface
 //     queries all live in the binary. Keying on the file alone would let a codefit
@@ -103,6 +125,11 @@ func Open(dir string) (*Cache, error) {
 //     change its answer: a parser memory budget stops a large file early
 //     (ADR 0089). The segment is always written, empty or not, so no path can
 //     stand in for it.
+//   - the AUTHZ HELPERS, because a project-registered helper decides whether a
+//     guard is recognized at all (false-all-clears S3). The segment is always
+//     written, as a count followed by length-prefixed names, sorted and
+//     deduplicated: the same set in any order keys the same, and no two
+//     different sets spell the same bytes (["ab","c"] is not ["a","bc"]).
 //   - the PATH, because every finding and surface item carries its File and a
 //     fingerprint derived from it. Two files with identical bytes are a real and
 //     ordinary thing; sharing one entry between them would report the first file's
@@ -120,10 +147,30 @@ func (c *Cache) Key(file string, content []byte) string {
 	h.Write([]byte{0})
 	h.Write([]byte(c.Settings))
 	h.Write([]byte{0})
+	writeNameSet(h, c.AuthzHelpers)
 	h.Write([]byte(filepath.ToSlash(file)))
 	h.Write([]byte{0})
 	h.Write(content)
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// writeNameSet writes names to w as a canonical, self-delimiting set: the
+// number of distinct names, then each distinct name in sorted order as its
+// length and its bytes. Sorting and deduplicating make it a SET (order and
+// repetition do not matter); the length prefixes make it unambiguous whatever
+// bytes a name holds, NUL included. The caller's slice is not modified.
+func writeNameSet(w io.Writer, names []string) {
+	set := slices.Clone(names)
+	slices.Sort(set)
+	set = slices.Compact(set)
+	var n [8]byte
+	binary.BigEndian.PutUint64(n[:], uint64(len(set)))
+	_, _ = w.Write(n[:])
+	for _, name := range set {
+		binary.BigEndian.PutUint64(n[:], uint64(len(name)))
+		_, _ = w.Write(n[:])
+		_, _ = io.WriteString(w, name)
+	}
 }
 
 // Get returns the entry stored under key and whether it was present. A missing,

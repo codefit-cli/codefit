@@ -34,6 +34,16 @@ All notable changes to codefit are documented here. The format is based on
   `blocked: true`, in both tools — nothing sets the acceptance where the blocking rule reads
   it. Making acceptance unblock, in both tools at once, is a separate change
   ([roadmap P0-17](docs/roadmap.md)).
+- **The finding cache no longer serves a result computed under another set of authorization
+  helpers.** With `cache.enabled: true`, the cache key did not include the helpers registered
+  for the project in the baseline. A file analysed while a helper was registered — "an
+  authorization helper call was detected" — was served unchanged after
+  `codefit-baseline-unregister-authz-helper` removed it, so an endpoint whose only recognized
+  guard was that helper kept reading as guarded (`known_authz_detected: true`, resolved clean
+  in `codefit-scan-all`) while a scan without the cache reported the gap. The key now includes
+  the helper set, as a set: order and repeated names do not change it, any other difference
+  does. Entries written under the previous set are not deleted at once; they age out with the
+  cache's existing cleanup. With the cache off, nothing changes.
 
 ## [0.2.10] — 2026-12-02
 

@@ -32,10 +32,40 @@ import (
 // provider for the AST layer.
 type Sensor struct {
 	provider providers.LanguageProvider
+	// authzHelpers is the set of project-registered authz helpers the provider
+	// was built with (see WithAuthzHelpers). The sensor never reads it for
+	// analysis — the provider does that — only to key the finding cache.
+	authzHelpers []string
+}
+
+// Option configures a Sensor at construction.
+type Option func(*Sensor)
+
+// WithAuthzHelpers tells the sensor which project-registered authorization
+// helpers its provider was built with, so the finding cache keys every entry
+// on that set (false-all-clears S3): a result computed while a helper was
+// registered is never served after it is unregistered, which would make an
+// endpoint nothing recognizes as guarded read as guarded.
+//
+// It must be given the SAME names the provider was built with. The sensor
+// cannot ask the provider — providers.LanguageProvider does not expose them —
+// so a caller that builds the provider with helpers and omits this option
+// keys its cache as if there were none: a warm run after the set changes would
+// be served the old answer. The one production caller, internal/mcp's
+// runSecurity, passes the same slice to both. With the cache off it changes
+// nothing.
+func WithAuthzHelpers(names []string) Option {
+	return func(s *Sensor) { s.authzHelpers = names }
 }
 
 // New builds a security sensor backed by a language provider.
-func New(p providers.LanguageProvider) *Sensor { return &Sensor{provider: p} }
+func New(p providers.LanguageProvider, opts ...Option) *Sensor {
+	s := &Sensor{provider: p}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
+}
 
 func (*Sensor) Name() string                  { return "security" }
 func (*Sensor) Dimension() findings.Dimension { return findings.DimensionSecurity }
@@ -86,7 +116,7 @@ func (s *Sensor) Run(ctx auditctx.AuditContext) (findings.SensorResult, error) {
 	exts := s.provider.FileExtensions()
 	narrowed := ctx.Scope.Narrows()
 	fileCache := cacheFor(ctx)
-	bindSettings(fileCache, s.provider)
+	bindSettings(fileCache, s.provider, s.authzHelpers)
 
 	var all []findings.Finding
 	var surface []findings.SurfaceItem
@@ -224,13 +254,18 @@ func cacheFor(ctx auditctx.AuditContext) *cache.Cache {
 // the provider and the cache must not know which one it is (or that its
 // settings are environment variables at all). A provider without
 // providers.SettingsFingerprinter contributes nothing.
-func bindSettings(c *cache.Cache, p providers.LanguageProvider) {
+//
+// It also binds the set of project-registered authz helpers the provider was
+// built with (false-all-clears S3), for the same reason: the same bytes under
+// another helper set give another answer.
+func bindSettings(c *cache.Cache, p providers.LanguageProvider, authzHelpers []string) {
 	if c == nil {
 		return
 	}
 	if sf, ok := p.(providers.SettingsFingerprinter); ok {
 		c.Settings = sf.SettingsFingerprint()
 	}
+	c.AuthzHelpers = authzHelpers
 }
 
 // cached returns a file's stored analysis — findings, surface and parse status —
