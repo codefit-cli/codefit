@@ -26,7 +26,9 @@ All notable changes to codefit are documented here. The format is based on
   measured — over the audited slice only under `changed_files`, as `scope` already declares —
   and `null` when it was not (no security provider for the `language`;
   `security.measured: false`), never a `false` that would claim the code was looked at. An
-  agent's `vulnerable` verdict still lowers the score and never blocks. Every response grows
+  agent's `vulnerable` verdict still lowers the score and never blocks. The generated skill now
+  says how to read each value — `null` is not an all-clear, and accepting a critical does not
+  clear `blocked` yet; re-running `codefit init` rewrites an existing project's copy. Every response grows
   by 15–16 bytes (`"blocked":false,`).
   **Declared limit:** a critical a human accepted in the baseline still reports
   `blocked: true`, in both tools — nothing sets the acceptance where the blocking rule reads

@@ -19,6 +19,14 @@ Call `codefit-scan-all` with:
 - `root`: absolute path to the repo root
 - `language`: "go"
 
+Read `blocked` before you call anything clean:
+- `blocked: true` — a critical security finding is in what was audited.
+- `blocked: null` — the security dimension was NOT measured (`security.measured: false`).
+  That is not an all-clear: nobody looked at the code.
+- With `changed_files` it covers only the scanned slice (below).
+- Accepting a critical with `codefit-baseline-accept` does NOT clear `blocked` today: it
+  stays `true`. Say so to the human instead of promising it will clear.
+
 ## Narrow a scan to the files you changed (optional)
 Add `changed_files` — the project-relative paths you touched — to audit ONLY those files.
 codefit never asks git which files changed; you already know, you just wrote them. Omitting
@@ -26,7 +34,7 @@ it (or passing an empty list) is a FULL audit — an empty list is never "audit 
 ALWAYS read the `scope` block before you report anything:
 - `mode: "partial"` means `findings`, `score` and `blocked` describe ONLY the audited files.
   `blocked: false` then means "no critical in THAT SLICE", not "no critical" — say that to the
-  human instead of reporting a clean project. `blocked: true` needs no caveat.
+  human instead of reporting a clean project. `blocked: true` needs no caveat about the slice.
 - `unmatched` lists paths the audit never reached (deleted, not an auditable extension, inside
   a skipped dir). Those were NOT audited, which is NOT the same as audited and clean.
 - `by_dimension.db` is `null` (not measured) unless a configured schema path is in scope.
