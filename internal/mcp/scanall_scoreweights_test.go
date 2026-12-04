@@ -205,6 +205,20 @@ func TestScanAll_ScoreWeights_Absent_ByteIdenticalToPreChange(t *testing.T) {
 	// key by key (agentReasoningKeys), never by stripping "baseline" wholesale —
 	// which would retire this golden's lock on eight fields it exists to protect.
 	live = stripAddedBaselineKeys(t, live)
+	// "blocked" is a declared top-level ADDITION (S1 of false-all-clears: scan-all
+	// now reports scan-security's `blocked`), absent from a golden that predates
+	// it — a FIFTH reason, the same kind as security's. It is stripped from the
+	// live side only (the golden has no such key) and its value is asserted here,
+	// against scan-security over the same files, rather than dropped.
+	secResp, err := mcp.HandleScanSecurity(mcp.ScanRequest{Root: root, Language: "typescript"})
+	if err != nil {
+		t.Fatalf("HandleScanSecurity: %v", err)
+	}
+	if resp.Blocked == nil || *resp.Blocked != secResp.Blocked {
+		got, _ := json.Marshal(resp.Blocked)
+		t.Errorf("scan-all blocked = %s, scan-security blocked = %v over the same files", got, secResp.Blocked)
+	}
+	live = []byte(stripKey(t, live, "blocked"))
 	gotStripped := stripKey(t, []byte(stripKey(t, []byte(stripKey(t, live, "security")), "summary")), "db")
 	wantStripped := stripKey(t, []byte(stripKey(t, []byte(stripKey(t, golden, "security")), "summary")), "db")
 	if gotStripped != wantStripped {

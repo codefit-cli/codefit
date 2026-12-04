@@ -45,8 +45,10 @@ type verdictScore struct {
 //     not run. Such a verdict is DECLARED, never folded and never dropped — see
 //     notScoredNote for why both alternatives are worse.
 //
-// `blocked` is deliberately untouched: scoring.IsBlocked runs over raw sensor
-// findings in HandleScanSecurity and scan-all never computes it. Letting an
+// `blocked` is deliberately untouched: scoring.IsBlocked runs over the security
+// sensor's raw findings — in HandleScanSecurity, and in scan-all through
+// blockedFor, which reads secRes.Findings and never the scored set this
+// function's output is appended to. Letting an
 // agent's probabilistic judgment force a hard block would invert the autonomy
 // principle in the one place codefit has no dial (PRD §18).
 func verdictFindings(prev *baseline.Baseline, observedFP map[string]bool, measured []findings.Dimension) verdictScore {

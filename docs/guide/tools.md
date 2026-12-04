@@ -11,7 +11,7 @@ codefit exposes its capabilities as MCP tools in three roles:
 
 | Tool | What it does |
 | --- | --- |
-| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface) and a per-dimension `score`. Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
+| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface), a per-dimension `score`, and `blocked` (the same gate `scan-security` reports — see [Reading `blocked`](#reading-blocked)). Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
 | `codefit-scan-endpoint` | Full detail of one file on demand — the concerns `scan-all` named but did not spell out, for **any** bucket. |
 | `codefit-scan-security` | The deterministic findings + mapped surface over a project (the flat result). Also takes the optional `changed_files`. Like `scan-all` and `scan-endpoint`, it names the files the parser did not read whole — see [Files not parsed whole](#files-not-parsed-whole). |
 | `codefit-scan-db` | The database-structure audit over the configured schema (`database.schema_paths` — a Prisma `schema.prisma` or SQL-DDL migrations in PostgreSQL, MySQL, or SQL Server dialect per `database.type`): affirmations (e.g. a table with no primary key) + surface (un-indexed FKs, duplicate indexes, …). Returns `measured: false` with a note when there is no schema or parser — and equally when every configured schema source was found but none of them could be read, so an unreadable schema is never reported as a clean one. |
@@ -80,6 +80,25 @@ to the partial note.
 
 This decides **which files get audited**, not which results get reused — that is the
 [finding cache](#the-finding-cache-opt-in) below, and the two are independent.
+
+## Reading `blocked`
+
+`codefit-scan-security` and `codefit-scan-all` both report `blocked`, computed by the same
+rule over the run's security findings, so for the same files they agree:
+
+- **`true`** means a critical security finding is present. A finding re-weighted below
+  critical on a test or example path (`path_criticality`) does not count, and the database
+  dimension never blocks.
+- **It covers only what was measured.** Under `changed_files` it describes the audited slice
+  (above). In `codefit-scan-all` it is **`null` when the security dimension was not
+  measured** — no security provider for the `language`, `security.measured: false` — and
+  `null` is never a `false`: nobody looked at the code.
+- **An agent's verdict never moves it.** A recorded `vulnerable` verdict lowers the score; it
+  does not block.
+- **Declared limit: accepting a critical does not unblock it yet.** A critical a human
+  accepted with `codefit-baseline-accept` still reports `blocked: true`, in both tools.
+- codefit **informs**; it has no power over your git. Whether `blocked` stops a commit is
+  your policy, not codefit's.
 
 ## Files not parsed whole
 

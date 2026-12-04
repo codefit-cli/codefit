@@ -225,9 +225,24 @@ func TestScanAll_TypeScriptHappyPath_OnlyDiffIsAddedSecurityKey(t *testing.T) {
 			//     flatten() performs for the invariant golden. It is a helper on
 			//     this test rather than a test of its own; there is no separate
 			//     migration test to look for.
+			//
+			// "blocked" is stripped for a FOURTH reason, of the same kind as
+			// security's: a declared top-level ADDITION (S1 of false-all-clears —
+			// scan-all now reports scan-security's `blocked`), absent from a golden
+			// captured before it existed. Its value is not dropped from the test:
+			// it is asserted right here, against scan-security over the same files.
+			secResp, err := mcp.HandleScanSecurity(mcp.ScanRequest{Root: root, Language: "typescript"})
+			if err != nil {
+				t.Fatalf("HandleScanSecurity: %v", err)
+			}
+			if resp.Blocked == nil || *resp.Blocked != secResp.Blocked {
+				got, _ := json.Marshal(resp.Blocked)
+				t.Errorf("scan-all blocked = %s, scan-security blocked = %v over the same files", got, secResp.Blocked)
+			}
 			strip := func(t *testing.T, raw []byte) string {
 				t.Helper()
 				raw = stripAddedBaselineKeys(t, raw)
+				raw = []byte(stripKey(t, raw, "blocked"))
 				return stripKey(t, []byte(stripKey(t, []byte(stripKey(t, []byte(stripKey(t, raw, "security")), "budget")), "summary")), "db")
 			}
 			gotStripped := strip(t, live)

@@ -499,9 +499,22 @@ func TestScanAllBudget_WithholdingIsDeclaredNeverSilent(t *testing.T) {
 	// `"parse_status_reported":true,"parse_incomplete":[]` inside `security`,
 	// present on every measured run. 4800 is still inside the window, by 4 bytes
 	// over the floor: it renders 1 of 8 endpoints at 4796 bytes.
+	//
+	// Re-measured 2026-12-04 (scan-all `blocked`, S1 of false-all-clears), same
+	// method, against main@132fe9a:
+	//
+	//	                       main@132fe9a   this change    delta
+	//	floor (1 endpoint)            4796           4812      +16
+	//	full response (8)             5792           5808      +16
+	//
+	// The +16 is `"blocked":false,` at the top level, present on every response
+	// where security was measured. At 4800 the floor no longer fits (the run lands
+	// in the impossible-budget case, 5077 bytes with its WARNING note), so the
+	// budget moves to 4900, inside the [4812, 5808] window: it renders 1 of 8
+	// endpoints at 4812 bytes.
 	// The guards immediately below fail loudly if this number ever stops
 	// producing partial withholding.
-	const tightBudget = 4800
+	const tightBudget = 4900
 	tight := runBudgeted(t, root, tightBudget)
 	rendered := len(tight.Actionable.Endpoints) + len(tight.ResolvedClean.Endpoints) + len(tight.FrontierPending.Endpoints)
 	if rendered == total {
