@@ -182,10 +182,12 @@ func TestScanSecurity_CacheDoesNotServeAResultComputedUnderAnotherHelperSet(t *t
 // the first time: the endpoint must be actionable, never resolved_clean.
 //
 // Why scan-all is not simply run twice: its first run records the endpoint in
-// the baseline, and a second run reports it as `known` — in no bucket — with or
-// without a cache (measured: identical responses). That is the baseline's own
-// behaviour, outside this defect; this ordering keeps the endpoint NEW so the
-// buckets show what the sensor returned.
+// the baseline, so a second run would answer through the baseline, not only the
+// sensor. That used to mean `known` — in no bucket — whatever the cache did; since
+// ADR 0091 (false-all-clears S10) the weakened endpoint comes back as `reopened`
+// (scanall_reopen_test.go proves that path, with no cache at all). Either way the
+// baseline, not the cache, would be deciding what shows; this ordering keeps the
+// endpoint NEW so the buckets show exactly what the sensor returned.
 func TestScanAll_CacheDoesNotServeAResultComputedUnderAnotherHelperSet(t *testing.T) {
 	root := cachedHelperProject(t)
 	registerHelper(t, root, "requirePermission")

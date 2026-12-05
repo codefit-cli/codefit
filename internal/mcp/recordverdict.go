@@ -118,7 +118,10 @@ func HandleBaselineRecordVerdict(req BaselineRecordVerdictRequest) (BaselineReco
 			continue
 		}
 		v := baseline.AgentVerdict{Verdict: c.Verdict, Reasoning: c.Reasoning, Confidence: c.Confidence, Severity: c.Severity, At: at}
-		b.RecordVerdict(item.Fingerprint, item.Category, item.File, item.Snippet, v)
+		// The gate record is written only if this call CREATES the item (ADR
+		// 0091): it is what this fresh re-analysis observed, the same record
+		// scan-all writes. An existing item's record is the last scan's to keep.
+		b.RecordVerdictWithGate(item.Fingerprint, item.Category, item.File, item.Snippet, gateRecordOf(item), v)
 		changed = true
 		persisted = append(persisted, PersistedVerdict{Fingerprint: item.Fingerprint, File: item.File, Category: item.Category, Verdict: string(c.Verdict)})
 	}

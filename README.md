@@ -153,11 +153,20 @@ was withheld, so a cut list can never be mistaken for a complete one.
 ## The memory the project keeps
 
 Audit results live in a committed file — team knowledge, not one machine's. Each
-item is identified by a hash of its **content**, so moving code changes nothing
-and editing it makes stale knowledge expire on its own. Three tiers, guarded by
-certainty:
+item is identified by a hash of its category, its file and a short anchor of its
+**content** — in TypeScript the handler's or the call's first line, in Go `func`
+plus the handler's name — so moving code changes nothing, and editing that anchor
+starts a new item. Editing the rest of the body
+does **not** change the identity, so codefit also stores whether each item had a
+gap when it last saw it: a known item whose gap opens under the same identity — a
+guard removed from the body, a registered helper unregistered, a `select`
+dropped — is **reopened** and shown again (ADR 0091). What that record cannot
+see is declared in [COVERAGE.md](COVERAGE.md): a helper's own body that stops
+checking, one recognized guard swapped for another, and authorization in
+app-level middleware or global guards. Three tiers, guarded by certainty:
 
-- a **question** goes quiet by itself after the first sighting;
+- a **question** goes quiet by itself after the first sighting — and comes back
+  once if its gap opens later;
 - an **affirmation** never does — it shows on every scan until a *human* accepts
   it, with a written reason, committed next to the code;
 - an **agent's verdict** is recorded, always marked as the agent's, and silences

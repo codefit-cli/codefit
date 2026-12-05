@@ -110,7 +110,11 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 	}
 
 	// WITH registration (fresh root, helper registered BEFORE the first scan so
-	// nothing is baseline-silenced yet).
+	// nothing is baseline-silenced yet). Registering it AFTER a first scan would
+	// be a strengthening, which the baseline keeps silent by design (ADR 0091,
+	// point 7) — the endpoint would be known, in no bucket, not resolved_clean.
+	// The opposite direction, unregistering after the endpoint became known, is
+	// no longer silent: it reopens (scanall_reopen_test.go).
 	rootB := t.TempDir()
 	fixture(rootB)
 	if _, err := mcp.HandleBaselineRegisterAuthzHelper(mcp.BaselineRegisterAuthzHelperRequest{

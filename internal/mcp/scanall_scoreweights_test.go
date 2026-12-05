@@ -202,7 +202,8 @@ func TestScanAll_ScoreWeights_Absent_ByteIdenticalToPreChange(t *testing.T) {
 	// The baseline delta's H4 slice 2 keys (R4/R5) are stripped for a FOURTH
 	// reason, distinct from the three above: they are a declared shape ADDITION,
 	// the golden predates them, and nothing pre-existing moved. They are removed
-	// key by key (agentReasoningKeys), never by stripping "baseline" wholesale —
+	// key by key (agentReasoningKeys, and ADR 0091's reopenKeys, each asserted 0
+	// first), never by stripping "baseline" wholesale —
 	// which would retire this golden's lock on eight fields it exists to protect.
 	live = stripAddedBaselineKeys(t, live)
 	// "blocked" is a declared top-level ADDITION (S1 of false-all-clears: scan-all

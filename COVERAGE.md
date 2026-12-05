@@ -1577,6 +1577,39 @@ exists to prevent — so they get their own answer
   the `codefit-surface-*` tools and the code×schema cross parse files separately and
   report no parse status; Go reports none; under a non-default parser setting, named
   in `parser_settings_overridden`, some broken code reads as complete.
+- **Reopened surface: what the gap record does not see.** [id: ts.baseline-reopen-limits]
+  `codefit-scan-all` hides known surface by fingerprint — category, file and the first
+  line of the handler or call — so the baseline also records, per item, whether it had a
+  gap when last observed (the outcome of the same gate the endpoint buckets use) and the
+  structural facts behind it (ADR 0091). An item that goes from **no gap to a gap** under
+  the same fingerprint — a guard call removed from the body, a guard result no longer
+  used, a `select` removed, a registered helper unregistered — is shown once as
+  `reopened` with `cause: "weakened"`, and an acceptance on it is dropped. An entry with
+  **no record** (written before the record existed, or re-saved by an older codefit that
+  drops the field) is shown once with `cause: "unrecorded"` only if it has a gap now. It
+  covers the `authz`, `idor`, `overfetch` and `nplus1` categories (`nplus1` is always a
+  gap, so it can only reopen as `unrecorded`). **Not seen**, because none of them changes a
+  fact codefit reads in the handler body: (1) the **body of a registered helper** no
+  longer checking anything — a helper is recognized by name at the call site and its body
+  is never read; (2) one recognized guard **swapped** for another, or one of two removed —
+  the facts say that a recognized guard gates the handler, not which; (3) authorization in
+  **app-level middleware** (`middleware.ts`) **or global guards** — never read as the
+  handler's guard, so a handler relying on it already had a gap and stays known when the
+  middleware goes; (4) the **DB schema** items in the `db` section — they have no gap
+  notion, so the baseline keeps hiding them by fingerprint alone. Pinned through the real
+  scan-all handler by `TestScanAll_HelperBodyChangeIsNotCovered`,
+  `TestScanAll_RecognizedGuardSwappedOrOneOfTwoRemovedIsNotCovered`,
+  `TestScanAll_AppLevelMiddlewareRemovalIsNotCovered`,
+  `TestScanAll_NestGlobalGuardRemovalIsNotCovered` and
+  `TestScanAll_DBSchemaItemKeepsThePreviousBaselineBehaviour`, and in the core by
+  `TestDiff_ObservationWithoutAGateKeepsThePreviousBehaviour`. Two limits of the record
+  itself: (5) scan-all records every observed item's state whenever it saves the
+  baseline, also when the response budget withheld the item's endpoint, so a reopened
+  item on a withheld endpoint is recorded as seen and is not named on a later scan —
+  "shown once" holds only for endpoints the response names, as for new items on a first
+  scan; (6) an older codefit that re-saves the baseline strips the records, so every
+  later scan by a newer codefit shows again, once, every item with a gap as
+  `unrecorded`, and a weakening in between is reported as `unrecorded`, not `weakened`.
 - **SQL-DDL dialect known limits (declared, not silent).** [id: db.sqlddl-dialect-limits] (1) A T-SQL routine
   body is captured to the `GO` batch separator (or EOF), so a `CREATE TABLE`-shaped
   fragment inside a `GO`-batched procedure/trigger body is **absorbed into the
@@ -2258,3 +2291,12 @@ all-lowercase-concatenation limit (`internal/providers/golang/capability.go`).
 above and `internal/providers/typescript/valueveto_test.go`. Both providers serve
 ONE text for those limits, `valueshape.DeclaredLimit`, each after a sentence of
 its own saying how its literal reaches the predicate; neither keeps a copy.
+
+**Reopened surface applies to Go handlers too.** A known Go handler whose
+`authz` gap opens under the same fingerprint (`func` plus its name) — a
+registered helper unregistered, its call removed from the body — is reopened by
+`codefit-scan-all` exactly as described under `ts.baseline-reopen-limits` above,
+with the same declared blind spots (a helper's own body, a recognized guard
+swapped, route-registration or middleware authorization). Pinned by
+`TestScanAll_GoUnregisteredHelperReopensTheKnownHandler`. The Go provider has no
+prose manifest yet, so `codefit-coverage` for Go does not serve this entry.
