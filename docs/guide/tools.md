@@ -11,7 +11,7 @@ codefit exposes its capabilities as MCP tools in three roles:
 
 | Tool | What it does |
 | --- | --- |
-| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface), a per-dimension `score`, and `blocked` (the same gate `scan-security` reports — see [Reading `blocked`](#reading-blocked)). Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
+| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reopened` — known surface shown again because its gap opened, see [Reopened surface](#reopened-surface) — and `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface), a per-dimension `score`, and `blocked` (the same gate `scan-security` reports — see [Reading `blocked`](#reading-blocked)). Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
 | `codefit-scan-endpoint` | Full detail of one file on demand — the concerns `scan-all` named but did not spell out, for **any** bucket. |
 | `codefit-scan-security` | The deterministic findings + mapped surface over a project (the flat result). Also takes the optional `changed_files`. Like `scan-all` and `scan-endpoint`, it names the files the parser did not read whole — see [Files not parsed whole](#files-not-parsed-whole). |
 | `codefit-scan-db` | The database-structure audit over the configured schema (`database.schema_paths` — a Prisma `schema.prisma` or SQL-DDL migrations in PostgreSQL, MySQL, or SQL Server dialect per `database.type`): affirmations (e.g. a table with no primary key) + surface (un-indexed FKs, duplicate indexes, …). Returns `measured: false` with a note when there is no schema or parser — and equally when every configured schema source was found but none of them could be read, so an unreadable schema is never reported as a clean one. |
@@ -25,10 +25,10 @@ codefit exposes its capabilities as MCP tools in three roles:
 | --- | --- |
 | `codefit-baseline-list` | List tracked items (fingerprint, file, category, state, and any agent verdicts with their reasoning) — `filter: known` for what's still pending. |
 | `codefit-baseline-record-verdict` | Persist what an agent concluded about a surface item, so the answer survives the conversation. Re-validates each verdict against a fresh re-analysis first: one whose item is no longer there is **refused and named**, never silently dropped. Recording never *accepts* an item — only a human does, with `-accept`. Two agents disagreeing keeps **both** verdicts and flags the item in conflict. |
-| `codefit-baseline-accept` | Record a human's decision to accept an item (false positive / accepted debt) with a reason. |
+| `codefit-baseline-accept` | Record a human's decision to accept an item (false positive / accepted debt) with a reason. The acceptance holds until the item changes: a code edit that changes its fingerprint, or a gap that opens under the same fingerprint ([reopened](#reopened-surface)), drops it. |
 | `codefit-baseline-prune` | Drop items a refactor resolved (re-scans to confirm they're gone first). The re-scan is **always full** — it accepts no `changed_files`. |
 | `codefit-baseline-register-authz-helper` | Register a project-specific authorization helper so later scans recognize it (`known_authz_detected` becomes true where it is called). Clears the **authz** gap only — an IDOR/ownership item stays actionable. Requires a human decision and a reason. |
-| `codefit-baseline-unregister-authz-helper` | Reverse the above: the next scan stops recognizing that helper. |
+| `codefit-baseline-unregister-authz-helper` | Reverse the above: the next scan stops recognizing that helper, and `scan-all` reports the known endpoints that relied on it as [reopened](#reopened-surface). |
 
 **Auxiliary** — feed results back and introspect.
 
@@ -99,6 +99,46 @@ rule over the run's security findings, so for the same files they agree:
   accepted with `codefit-baseline-accept` still reports `blocked: true`, in both tools.
 - codefit **informs**; it has no power over your git. Whether `blocked` stops a commit is
   your policy, not codefit's.
+
+## Reopened surface
+
+`codefit-scan-all` stops showing a surface item once the baseline knows it. An item's
+identity (its fingerprint) is its category, its file and its first line, so a change
+further down the body — a guard call removed, a guard's result no longer used (TypeScript), a `select`
+dropped — or a registered helper being unregistered leaves the identity unchanged. To keep
+such a change from staying hidden, the baseline also records, per item, whether it had a gap
+when it was last observed and the structural facts behind that (ADR 0091). On the next
+`scan-all`:
+
+- an item that had **no gap** when last recorded and **has one now** is shown again with
+  baseline state `reopened` and `cause: "weakened"`. If a human had accepted it, the
+  acceptance is dropped — the same thing a code edit that changes its fingerprint already
+  does;
+- an item recorded **before** codefit stored this (no record) that **has a gap now** is shown
+  once with `cause: "unrecorded"`: codefit does not claim it changed, because it has nothing
+  to compare against. An acceptance on it is kept. Without a gap now it is recorded silently;
+- an item whose gap **closed** stays hidden, and its record is updated.
+
+A reopened item lands in the bucket its current gap puts it in, and is named on its endpoint
+in `reopened[]` with its `fingerprint`, `category`, `cause` and a `reason` naming the facts
+that changed. `baseline.reopened` counts them all (always present, `0` included) and
+`baseline.reopened_unrecorded` the part with the second cause. Each is shown **once**: the
+scan records the new state, and the next scan reports it as `known` again.
+
+It applies to every surface category with a gap notion — authorization, IDOR, over-fetching
+and N+1 (N+1 is always a gap, so it can only be reopened as `unrecorded`). **Not caught**,
+because none of them changes what codefit reads in the handler body:
+
+- the **body of a registered helper** no longer checking anything — codefit recognizes a
+  helper by name at the call site and never reads its body;
+- one recognized guard **swapped** for another, or one of two removed — the record says
+  that a recognized guard gates the handler, not which one;
+- authorization in **app-level middleware or global guards** — never read as the handler's
+  guard in the first place;
+- the **database schema** items in the `db` section — they have no gap notion, so the baseline
+  keeps hiding them by fingerprint alone, as before.
+
+`blocked` is unaffected: a reopened surface item is a question, never a block.
 
 ## Files not parsed whole
 
