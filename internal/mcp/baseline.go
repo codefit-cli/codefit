@@ -27,6 +27,16 @@ type BaselineDelta struct {
 	AffirmationsShown int        `json:"affirmations_shown"`
 	GoneCandidates    []GoneItem `json:"gone_candidates,omitempty"`
 
+	// Reopened is the COMPLETE number of known or acknowledged surface items this
+	// scan shows AGAIN (ADR 0091) — their fingerprint did not change, but their
+	// gate did, or they carried no gate record and have a gap now.
+	// ReopenedUnrecorded is the part of Reopened with that second cause. Both are
+	// ALWAYS present, like the counts above: a zero is a measurement. Each
+	// reopened item is named, with its cause and reason, on the actionable
+	// endpoint it belongs to (`reopened`), never in a list of its own here.
+	Reopened           int `json:"reopened"`
+	ReopenedUnrecorded int `json:"reopened_unrecorded"`
+
 	// ReasonedByAgent is the COMPLETE number of baseline items carrying at least
 	// one agent verdict (R4). ALWAYS present, deliberately NOT omitempty: 0 must
 	// read as "codefit looked and found none", never as "codefit did not look" —
@@ -169,9 +179,11 @@ func diffBaseline(prev *baseline.Baseline, observed []baseline.Observed, scanned
 	delta := BaselineDelta{
 		New: diff.Counts.New, Changed: diff.Counts.Changed, Known: diff.Counts.Known,
 		Acknowledged: diff.Counts.Acknowledged, Gone: diff.Counts.Gone,
-		AffirmationsShown: diff.Counts.AffirmationsShown,
-		GoneCandidates:    goneItems(diff.Gone),
-		Note:              baselineNote(diff.Counts),
+		AffirmationsShown:  diff.Counts.AffirmationsShown,
+		GoneCandidates:     goneItems(diff.Gone),
+		Reopened:           diff.Counts.Reopened,
+		ReopenedUnrecorded: diff.Counts.ReopenedUnrecorded,
+		Note:               baselineNote(diff.Counts),
 	}
 	applyAgentReasoning(&delta, diff.Next)
 	return diff, delta
@@ -276,7 +288,9 @@ func agentReasoningNote(d *BaselineDelta) string {
 }
 
 // filterEndpointsByBaseline is security's presentation: keep the endpoints with a
-// shown concern and annotate each concern's baseline state. Unchanged from before.
+// shown concern and annotate each concern's baseline state — and, for a reopened
+// concern (ADR 0091), its cause and reason, which report.NameActionable carries
+// onto the named endpoint.
 func filterEndpointsByBaseline(endpoints []report.EndpointReport, diff baseline.DiffResult) []report.EndpointReport {
 	var shown []report.EndpointReport
 	for _, ep := range endpoints {
@@ -285,6 +299,10 @@ func filterEndpointsByBaseline(endpoints []report.EndpointReport, diff baseline.
 			fp := ep.Concerns[i].Fingerprint
 			if st, ok := diff.State[fp]; ok {
 				ep.Concerns[i].Baseline = string(st)
+			}
+			if r, ok := diff.Reopened[fp]; ok {
+				ep.Concerns[i].ReopenCause = string(r.Cause)
+				ep.Concerns[i].ReopenReason = r.Reason
 			}
 			if diff.Shown[fp] {
 				keep = true
@@ -334,10 +352,30 @@ func observedFrom(results ...findings.SensorResult) []baseline.Observed {
 			add(baseline.Observed{FP: f.Fingerprint, Category: string(f.Dimension), File: f.File, Snippet: f.Title, Affirms: !f.Probabilistic})
 		}
 		for _, it := range res.Surface {
-			add(baseline.Observed{FP: it.Fingerprint, Category: it.Category, File: it.File, Snippet: firstLine(it.Snippet), Affirms: false})
+			add(baseline.Observed{FP: it.Fingerprint, Category: it.Category, File: it.File, Snippet: firstLine(it.Snippet), Affirms: false, Gate: gateRecordOf(it)})
 		}
 	}
 	return obs
+}
+
+// gateRecordOf is the baseline's gate record for a surface item (ADR 0091): the
+// outcome of report.SurfaceGate — the very gate the endpoint buckets classify by
+// — plus a copy of the structural facts it was computed from. nil for a
+// category with no gate notion, which keeps that category's baseline behaviour
+// exactly what it was before the record existed.
+func gateRecordOf(it findings.SurfaceItem) *baseline.GateRecord {
+	gated, gap := report.SurfaceGate(it)
+	if !gated {
+		return nil
+	}
+	var facts map[string]bool
+	if len(it.StructuralFacts) > 0 {
+		facts = make(map[string]bool, len(it.StructuralFacts))
+		for k, v := range it.StructuralFacts {
+			facts[k] = v
+		}
+	}
+	return &baseline.GateRecord{Gap: gap, Facts: facts}
 }
 
 // scannedCategories unions the OwnedCategories of the sensors that ran this pass —
@@ -378,6 +416,15 @@ func baselineNote(c baseline.Counts) string {
 		c.New, c.Changed, c.Known, c.Acknowledged, c.Gone)
 	if c.AffirmationsShown > 0 {
 		note += fmt.Sprintf("; %d deterministic affirmation(s) shown until accepted", c.AffirmationsShown)
+	}
+	// Only when something reopened: a note that never mentions reopening on an
+	// ordinary scan stays byte-identical to the one before ADR 0091.
+	if c.Reopened > 0 {
+		note += fmt.Sprintf("; %d reopened — known or acknowledged surface shown again, named with its cause and "+
+			"reason on its actionable endpoint (`reopened`): %d had no gap when last recorded and has one now "+
+			"(weakened; an acknowledgement on it was dropped), %d carried no gap record and has a gap now "+
+			"(unrecorded; codefit cannot tell whether it changed). Each is known again on the next scan",
+			c.Reopened, c.Reopened-c.ReopenedUnrecorded, c.ReopenedUnrecorded)
 	}
 	if c.Gone > 0 {
 		note += "; gone items are prune candidates"
