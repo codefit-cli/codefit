@@ -75,9 +75,19 @@ var agentReasoningKeys = []string{
 	"agent_reasoning_note",
 }
 
-// stripAddedBaselineKeys removes exactly agentReasoningKeys from the response's
-// baseline object, leaving every other byte — including every other baseline
-// field — intact.
+// reopenKeys are the two counts ADR 0091 (false-all-clears S10) ADDED inside
+// the baseline delta — a declared response-shape change, stripped for the same
+// reason as agentReasoningKeys. They are not merely dropped: every golden here
+// is a FIRST scan, which has nothing to reopen, so a live value other than 0 is
+// reported before it is removed — a first scan that reopened something would be
+// a defect, and the strip must not hide it. (The golden side predates the keys,
+// so absence is not an error here; that the live response always carries them,
+// zero included, is TestScanAll_ReopenCountsArePresentAsMeasuredZeros's job.)
+var reopenKeys = []string{"reopened", "reopened_unrecorded"}
+
+// stripAddedBaselineKeys removes exactly agentReasoningKeys and reopenKeys from
+// the response's baseline object, leaving every other byte — including every
+// other baseline field — intact.
 func stripAddedBaselineKeys(t *testing.T, raw []byte) []byte {
 	t.Helper()
 	var m map[string]any
@@ -91,6 +101,12 @@ func stripAddedBaselineKeys(t *testing.T, raw []byte) []byte {
 		return raw
 	}
 	for _, k := range agentReasoningKeys {
+		delete(b, k)
+	}
+	for _, k := range reopenKeys {
+		if v, ok := b[k]; ok && v != float64(0) {
+			t.Errorf("baseline.%s = %v on a first scan, want 0", k, v)
+		}
 		delete(b, k)
 	}
 	out, err := json.Marshal(m)

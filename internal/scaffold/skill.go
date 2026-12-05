@@ -243,6 +243,16 @@ means codefit could not prove one, never that it did not look.
 codefit records the audited surface in ` + "`.codefit-baseline`" + ` (committed). ` + "`codefit-scan-all`" + `
 manages it and reports a delta — act on what's new:
 - Focus on ` + "`baseline.new`" + ` and ` + "`baseline.changed`" + `. ` + "`known`" + ` surface is already tracked — don't re-review it.
+- ` + "`baseline.reopened`" + ` counts known or acknowledged surface shown AGAIN: same fingerprint,
+  but its gate opened since it was last recorded (a registered helper unregistered, a guard
+  removed or its result discarded, a ` + "`select`" + ` removed). Each one is named on its endpoint in
+  ` + "`reopened[]`" + ` with a ` + "`cause`" + ` and a ` + "`reason`" + `. Review it like new surface: ` + "`cause: \"weakened\"`" + ` means it
+  had no gap before and has one now (an acknowledgement on it was dropped);
+  ` + "`cause: \"unrecorded\"`" + ` (also counted in ` + "`baseline.reopened_unrecorded`" + `) means the entry
+  predates the gap record — it has a gap now, but codefit does not claim it changed. Either
+  way it is shown once and is ` + "`known`" + ` again on the next scan. NOT caught: a helper's own
+  body that stops checking, one recognized guard swapped for another, and app-level
+  middleware or global guards — codefit reads the handler body only.
 - Deterministic findings (confidence 1.0, e.g. a hardcoded secret) are NOT auto-silenced:
   they show on every scan until accepted. ` + "`baseline.affirmations_shown`" + ` counts them.
 - To act on items, get their fingerprints from ` + "`codefit-baseline-list`" + ` (use
@@ -279,8 +289,9 @@ longer exists there is REFUSED and named in the response, never silently dropped
 - **Read it back before you reason.** Every ` + "`codefit-scan-all`" + ` response carries
   ` + "`baseline.reasoned_by_agent`" + ` and ` + "`baseline.reasoned_items`" + ` — what has
   ALREADY been reasoned, and by which verdict. Check it first: an item you answered in a
-  previous audit goes ` + "`known`" + ` and stops showing up in the endpoint buckets, so
-  this block is the only place the response tells you it was answered. Reasoning it again
+  previous audit goes ` + "`known`" + ` and stops showing up in the endpoint buckets (until its
+  gate weakens and it is reopened), so this block is the only place the response tells
+  you it was answered. Reasoning it again
   costs the human context for nothing.
 - **Recording ` + "`vulnerable`" + ` now LOWERS the score.** A persisted vulnerable verdict on
   an item still observed counts toward ` + "`score.global`" + `, so the number finally reflects

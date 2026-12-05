@@ -15,6 +15,23 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **`codefit-scan-all` no longer hides a known surface item whose gap opened.** scan-all hid
+  known surface by fingerprint alone, and the fingerprint is the category, the file and the
+  handler's (or call's) first line. So an endpoint whose guard went away after it became known
+  — a registered authz helper unregistered, a guard call removed from the body below that
+  first line, a guard result no longer used, a `select` removed — was in no bucket on the next
+  scan. Each baseline item now also records whether it had a gap when last observed and the
+  structural facts behind it (an optional `gate` field; the fingerprint and the file's
+  `version` are unchanged). An item that goes from no gap to a gap is shown once with baseline
+  state `reopened`, `cause: "weakened"` and a reason naming the facts that changed, and an
+  acceptance on it is dropped; an item that gets stronger stays hidden. An entry written before
+  this change has no record: it is shown once with `cause: "unrecorded"` only if it has a gap
+  now, so the first scan after upgrading shows those once. New counts `baseline.reopened` and
+  `baseline.reopened_unrecorded` (always present); each reopened item is named on its endpoint
+  in `reopened[]`. Not caught, and declared in `COVERAGE.md` (`ts.baseline-reopen-limits`): a
+  registered helper's own body that stops checking, one recognized guard swapped for another,
+  authorization in app-level middleware or global guards, and the DB schema items. `blocked`
+  is unchanged. ([ADR 0091](docs/decisions/0091-scan-all-reopens-known-surface-whose-gap-opened.md))
 - **`codefit-scan-all` now reports `blocked`.** The `codefit-scan-all` tool description and
   the skill `codefit init` generates both told the agent how to read `blocked` from a
   scan-all response, and no scan-all response carried the key. An agent reads an absent

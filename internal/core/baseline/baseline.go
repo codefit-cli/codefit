@@ -7,6 +7,10 @@
 // Safeguard by certainty (PRD RF-08):
 //   - SURFACE (a question) becomes known automatically once recorded; a re-scan
 //     silences it. accept marks it acknowledged (a false positive / accepted debt).
+//     Silenced until its GATE opens under the same fingerprint (ADR 0091): each
+//     surface item records whether it had a gap when last observed, and one that
+//     goes from no gap to a gap is reopened — shown once, its acknowledgement
+//     dropped — because the fingerprint's content anchor does not see the body.
 //   - DETERMINISTIC (an affirmation, confidence 1.0) is NEVER known automatically:
 //     it is shown on every scan until a human accepts it explicitly with a reason.
 //     Silencing an affirmation is graver than silencing a question, so it needs the
@@ -79,13 +83,33 @@ type AgentVerdict struct {
 // AgentVerdicts is the append-only history of what an agent concluded about this
 // item across audit passes — never trimmed except by ADR 0009's identity reset
 // (a code edit changes FP, which starts a new item with an empty history).
+//
+// Gate is the item's gate record (ADR 0091): whether it had a gap the last time
+// a scan observed it, plus the structural facts that decided it. It is OPTIONAL
+// and outside the fingerprint. nil means "never recorded" — an entry written
+// before the record existed, an older binary that dropped the field on re-save,
+// or a category with no gate notion — and is never read as "no gap".
 type Item struct {
 	FP            string         `yaml:"fp"`
 	Category      string         `yaml:"category"`
 	File          string         `yaml:"file"`
 	Snippet       string         `yaml:"snippet,omitempty"`
+	Gate          *GateRecord    `yaml:"gate,omitempty"`
 	AgentVerdicts []AgentVerdict `yaml:"agent_verdicts,omitempty"`
 	Ack           *Ack           `yaml:"acknowledged,omitempty"`
+}
+
+// GateRecord is what a scan observed about a surface item's gate: whether the
+// item had an actionable gap (the outcome of the report's gate for its
+// category), and the structural facts that outcome was computed from. Gap is
+// always written, false included: a recorded "no gap" is the claim a later
+// weakening is measured against. Facts is informational — it names WHAT changed
+// in a reopening reason — and never decides anything by itself: the decision
+// reads Gap, so a fact flipping between absent and false is not a reopening
+// unless the gate outcome flips with it.
+type GateRecord struct {
+	Gap   bool            `yaml:"gap"`
+	Facts map[string]bool `yaml:"facts,omitempty"`
 }
 
 // InConflict reports whether this item's agent verdicts disagree: at least one
@@ -185,12 +209,17 @@ func (b Baseline) MarshalYAML() (interface{}, error) {
 
 // Observed is one item seen in the current scan. Affirms is true for a
 // deterministic finding (an affirmation) and false for a surface item (a question).
+//
+// Gate is the observation's gate outcome for a surface item whose category has a
+// gate notion (see GateRecord); nil for affirmations and for categories without
+// one, which keeps their behaviour exactly what it was before the record existed.
 type Observed struct {
 	FP       string
 	Category string
 	File     string
 	Snippet  string
 	Affirms  bool
+	Gate     *GateRecord
 }
 
 // State is an item's delta against the previous baseline.
@@ -201,20 +230,45 @@ const (
 	StateChanged State = "changed"
 	StateKnown   State = "known"
 	StateAcked   State = "acknowledged"
+	// StateReopened is a known or acknowledged surface item shown AGAIN (ADR
+	// 0091): its fingerprint did not change, but its gate did — or it was never
+	// recorded and has a gap now. Reopening.Cause says which.
+	StateReopened State = "reopened"
 )
 
-// Counts is the at-a-glance delta.
+// ReopenCause is why a reopened item is shown again. Exactly two values, and
+// they make different claims: CauseWeakened affirms the item went from no gap
+// to a gap since it was last recorded; CauseUnrecorded affirms only that the
+// item has a gap now and carries no record to compare against — it does NOT
+// claim the item weakened.
+type ReopenCause string
+
+const (
+	CauseWeakened   ReopenCause = "weakened"
+	CauseUnrecorded ReopenCause = "unrecorded"
+)
+
+// Reopening is the cause and the human-readable reason of one reopened item.
+type Reopening struct {
+	Cause  ReopenCause
+	Reason string
+}
+
+// Counts is the at-a-glance delta. Reopened counts every reopened item (both
+// causes); ReopenedUnrecorded is the part of it whose cause is CauseUnrecorded.
 type Counts struct {
 	New, Changed, Known, Acknowledged, Gone, AffirmationsShown int
+	Reopened, ReopenedUnrecorded                               int
 }
 
 // DiffResult is the full comparison of a scan against the previous baseline.
 type DiffResult struct {
-	State  map[string]State // fp → state, for observed items
-	Shown  map[string]bool  // fp → must be shown (not silenced)
-	Gone   []Item           // baseline items no longer observed (prune candidates)
-	Counts Counts
-	Next   *Baseline // the baseline to persist
+	State    map[string]State     // fp → state, for observed items
+	Shown    map[string]bool      // fp → must be shown (not silenced)
+	Reopened map[string]Reopening // fp → why, for every item whose state is StateReopened
+	Gone     []Item               // baseline items no longer observed (prune candidates)
+	Counts   Counts
+	Next     *Baseline // the baseline to persist
 }
 
 // Load reads the baseline at path. A missing file is NOT an error: it returns an
@@ -323,7 +377,7 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 	// forward any unrecognized top-level field (D6-B) — Next is built FROM SCRATCH
 	// here, so without this explicit carry the catch-all in Load/Save alone is not
 	// enough: a Load->Diff->Save round trip would still lose it.
-	res := DiffResult{State: map[string]State{}, Shown: map[string]bool{}, Next: &Baseline{Version: "1", AuthzHelpers: prev.AuthzHelpers, unknown: prev.unknown}}
+	res := DiffResult{State: map[string]State{}, Shown: map[string]bool{}, Reopened: map[string]Reopening{}, Next: &Baseline{Version: "1", AuthzHelpers: prev.AuthzHelpers, unknown: prev.unknown}}
 
 	// Partition the previous items: out-of-scope items (their sensor did not run)
 	// are carried forward verbatim and take no part in the delta. In-scope items
@@ -368,6 +422,28 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 			if !scanned[prevItem.Category] || !files.Includes(prevItem.File) {
 				continue
 			}
+			// ADR 0091: the fingerprint did not change, but the gate may have. A
+			// surface item that weakened (recorded no gap, a gap now), or that was
+			// never recorded and has a gap now, is not silently hidden. Affirmations
+			// carry no gate (o.Gate == nil) and never reach this branch.
+			if r, ok := reopening(prevItem, o); ok {
+				res.State[o.FP] = StateReopened
+				res.Shown[o.FP] = true
+				res.Reopened[o.FP] = r
+				res.Counts.Reopened++
+				if r.Cause == CauseUnrecorded {
+					res.Counts.ReopenedUnrecorded++
+				}
+				item := refresh(prevItem, o)
+				if r.Cause == CauseWeakened {
+					// Point 6: an acknowledgement given to the stronger item does not
+					// carry over to the weaker one — the same outcome a code edit that
+					// changes the fingerprint already has.
+					item.Ack = nil
+				}
+				res.Next.Items = append(res.Next.Items, item)
+				continue
+			}
 			if prevItem.Ack != nil {
 				res.State[o.FP] = StateAcked
 				res.Counts.Acknowledged++
@@ -400,7 +476,7 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 		if o.Affirms {
 			res.Counts.AffirmationsShown++ // a new/changed affirmation is shown too
 		}
-		res.Next.Items = append(res.Next.Items, Item{FP: o.FP, Category: o.Category, File: o.File, Snippet: o.Snippet})
+		res.Next.Items = append(res.Next.Items, Item{FP: o.FP, Category: o.Category, File: o.File, Snippet: o.Snippet, Gate: o.Gate})
 	}
 
 	// Unreplaced gone items linger in the baseline (and are reported) until pruned.
@@ -416,14 +492,92 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 }
 
 // refresh keeps the previous item's identity and ack, updating the human-readable
-// display fields from the current observation.
+// display fields from the current observation — and the gate record (ADR 0091):
+// whatever the delta, the record always ends the pass saying what THIS pass saw,
+// which is what makes a reopening shown once (point 5) and a strengthening
+// silent (point 7). An observation without a gate leaves the previous record
+// alone: a pass that measured no gate has nothing to say about it.
 func refresh(prev Item, o Observed) Item {
 	prev.Category = o.Category
 	prev.File = o.File
 	if o.Snippet != "" {
 		prev.Snippet = o.Snippet
 	}
+	if o.Gate != nil {
+		prev.Gate = o.Gate
+	}
 	return prev
+}
+
+// reopening decides whether a known or acknowledged item, observed again under
+// the same fingerprint, is shown again (ADR 0091). It reads only the gate
+// OUTCOME (Gap), never the facts: a fact going from absent to false that leaves
+// the outcome unchanged is not a reopening.
+//
+//   - recorded no gap, a gap now      → CauseWeakened (point 2; the caller drops
+//     the acknowledgement, point 6).
+//   - no record at all, a gap now     → CauseUnrecorded (point 4): shown once,
+//     with a reason that does not claim a weakening — there is nothing to
+//     compare against.
+//   - anything else (unchanged, stronger, no gap and no record, or no gate
+//     observed) → not reopened; refresh records what was seen (points 4 and 7).
+func reopening(prev Item, o Observed) (Reopening, bool) {
+	if o.Gate == nil || !o.Gate.Gap {
+		return Reopening{}, false
+	}
+	acked := prev.Ack != nil
+	if prev.Gate == nil {
+		reason := "recorded before codefit stored a gap state for it, so codefit cannot tell whether it changed; " +
+			"it has a gap now, so it is shown once and is known again on the next scan"
+		if acked {
+			reason += "; its acknowledgement is kept"
+		}
+		return Reopening{Cause: CauseUnrecorded, Reason: reason}, true
+	}
+	if prev.Gate.Gap {
+		return Reopening{}, false // it had a gap when it became known: nothing weakened
+	}
+	reason := "had no gap when last recorded and has one now (" + factChanges(prev.Gate.Facts, o.Gate.Facts) +
+		"); it is shown once and is known again on the next scan"
+	if acked {
+		reason += "; its acknowledgement was dropped, as a code change to it would have"
+	}
+	return Reopening{Cause: CauseWeakened, Reason: reason}, true
+}
+
+// factChanges names the structural facts whose value differs between the record
+// and the observation, sorted, as "name: before → after" ("absent" for a fact
+// one side does not state).
+func factChanges(before, after map[string]bool) string {
+	names := map[string]bool{}
+	for k := range before {
+		names[k] = true
+	}
+	for k := range after {
+		names[k] = true
+	}
+	sorted := make([]string, 0, len(names))
+	for k := range names {
+		sorted = append(sorted, k)
+	}
+	sort.Strings(sorted)
+	state := func(m map[string]bool, k string) string {
+		v, ok := m[k]
+		if !ok {
+			return "absent"
+		}
+		return fmt.Sprintf("%t", v)
+	}
+	var parts []string
+	for _, k := range sorted {
+		if b, a := state(before, k), state(after, k); b != a {
+			parts = append(parts, k+": "+b+" → "+a)
+		}
+	}
+	if len(parts) == 0 {
+		return "no recorded fact changed; the gate outcome did"
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Accept marks the given fingerprints as acknowledged by a human. A reason is
@@ -475,6 +629,16 @@ func truncateVerdictReasoning(s string) string {
 // apply to their own by:"human". Reasoning is capped at maxVerdictReasonLen
 // runes, here in core, so every caller is bounded.
 func (b *Baseline) RecordVerdict(fp, category, file, snippet string, v AgentVerdict) *Item {
+	return b.RecordVerdictWithGate(fp, category, file, snippet, nil, v)
+}
+
+// RecordVerdictWithGate is RecordVerdict for a caller that observed the item's
+// gate (ADR 0091). The record is written ONLY when this call creates the item:
+// on an existing item it is left exactly as the last scan wrote it, because a
+// verdict is not an observation of the gate's history, and overwriting a
+// recorded "no gap" with a current gap here would hide the weakening the next
+// scan-all must report.
+func (b *Baseline) RecordVerdictWithGate(fp, category, file, snippet string, gate *GateRecord, v AgentVerdict) *Item {
 	v.By = ActorAgent
 	v.Reasoning = truncateVerdictReasoning(v.Reasoning)
 	for i := range b.Items {
@@ -483,7 +647,7 @@ func (b *Baseline) RecordVerdict(fp, category, file, snippet string, v AgentVerd
 			return &b.Items[i]
 		}
 	}
-	b.Items = append(b.Items, Item{FP: fp, Category: category, File: file, Snippet: snippet, AgentVerdicts: []AgentVerdict{v}})
+	b.Items = append(b.Items, Item{FP: fp, Category: category, File: file, Snippet: snippet, Gate: gate, AgentVerdicts: []AgentVerdict{v}})
 	return &b.Items[len(b.Items)-1]
 }
 
