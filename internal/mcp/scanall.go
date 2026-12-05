@@ -154,8 +154,9 @@ type ScanAllResponse struct {
 	//   - finding cache warm or cold: `blocked` is computed after the sensor
 	//     returns, from whatever it returns; cold and warm sensor results are
 	//     locked byte-identical by the sensor's own cache tests. The cache key
-	//     not covering the recognized authz helpers is a separate defect (S3 of
-	//     false-all-clears), and `blocked` inherits whatever the cache serves.
+	//     includes the recognized authz helper set (S3 of false-all-clears), so
+	//     a changed helper set is a miss; `blocked` inherits whatever the cache
+	//     serves.
 	//   - budget withholding, including a response still over budget after
 	//     withholding everything it may: unchanged — decided in buildScanAll over
 	//     the complete result, before rendering.

@@ -638,7 +638,7 @@ func plantPoisonedEntry(t *testing.T, root, dir, rel string) {
 		t.Fatalf("opening the cache: %v", err)
 	}
 	// The key is the one the sensor computes, parser settings included.
-	bindSettings(c, typescript.New())
+	bindSettings(c, typescript.New(), nil)
 	raw, err := os.ReadFile(filepath.Join(root, rel))
 	if err != nil {
 		t.Fatal(err)

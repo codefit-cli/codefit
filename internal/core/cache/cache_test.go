@@ -433,3 +433,115 @@ func TestEntryRoundTripCarriesTheParseStatus(t *testing.T) {
 		})
 	}
 }
+
+// false-all-clears S3 — the key names the SET of recognized authorization
+// helpers the provider ran with. The same bytes analysed with a project helper
+// registered and without it give different answers (a guard detected, or not),
+// so they must not share an entry: a warm run after the helper is unregistered
+// would otherwise be served "guard detected" — a false all-clear.
+func TestKeyIncludesTheAuthzHelperSet(t *testing.T) {
+	dir := t.TempDir()
+	content := []byte("export async function POST() { await requirePermission(); }\n")
+	none := &cache.Cache{Dir: dir, Analyzer: "analyzer-a"}
+	one := &cache.Cache{Dir: dir, Analyzer: "analyzer-a", AuthzHelpers: []string{"requirePermission"}}
+	two := &cache.Cache{Dir: dir, Analyzer: "analyzer-a", AuthzHelpers: []string{"requirePermission", "requireRole"}}
+	again := &cache.Cache{Dir: dir, Analyzer: "analyzer-a", AuthzHelpers: []string{"requirePermission"}}
+
+	keys := map[string]string{
+		"none": none.Key("app/route.ts", content),
+		"one":  one.Key("app/route.ts", content),
+		"two":  two.Key("app/route.ts", content),
+	}
+	seen := map[string]string{}
+	for name, k := range keys {
+		if other, dup := seen[k]; dup {
+			t.Errorf("helper sets %q and %q produced the SAME key — a result computed under one is served under the other",
+				other, name)
+		}
+		seen[k] = name
+	}
+	if one.Key("app/route.ts", content) != again.Key("app/route.ts", content) {
+		t.Error("the same helper set produced different keys — the cache could never hit")
+	}
+	if cache.GenerationDir(none) != cache.GenerationDir(one) {
+		t.Error("the helper set changed the generation directory — a run under another helper set would " +
+			"prune the entries the usual one wrote")
+	}
+}
+
+// The helper component is UNAMBIGUOUS: two different sets never collide through
+// their encoding. Naive concatenation would turn ["ab","c"] and ["a","bc"] into
+// the same bytes, and a NUL separator alone would confuse a name containing NUL
+// with two names. Each case below is two DIFFERENT sets, so each pair must key
+// differently.
+func TestKeyHelperSetEncodingIsUnambiguous(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b []string
+	}{
+		{"concatenation boundary", []string{"ab", "c"}, []string{"a", "bc"}},
+		{"separator inside a name", []string{"a\x00b"}, []string{"a", "b"}},
+		{"empty name vs no name", []string{""}, nil},
+		{"two empty-adjacent names vs one", []string{"a", ""}, []string{"a"}},
+		{"prefix name", []string{"guard"}, []string{"guardX"}},
+		{"the set vs the settings segment", []string{"x"}, nil},
+	}
+	content := []byte("x")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &cache.Cache{Analyzer: "analyzer-a", AuthzHelpers: tc.a}
+			b := &cache.Cache{Analyzer: "analyzer-a", AuthzHelpers: tc.b}
+			if tc.name == "the set vs the settings segment" {
+				// The helper segment must not be forgeable from the settings
+				// segment next to it: a fingerprint that happens to spell a
+				// helper name is still a different input.
+				b.Settings = "x"
+			}
+			if a.Key("f.ts", content) == b.Key("f.ts", content) {
+				t.Errorf("%q and %q (settings %q vs %q) produced the same key", tc.a, tc.b, a.Settings, b.Settings)
+			}
+		})
+	}
+}
+
+// The helper component is a SET, the way the provider reads it: the providers
+// store the helpers in a map, so order and repetition never change what they
+// recognize. Every pair below is the SAME recognized set and must key the same —
+// otherwise the cache misses for nothing. Whitespace is deliberately NOT here:
+// the baseline loader does not trim, and the provider treats " x" and "x" as two
+// different names, so they are different inputs (see the unambiguity test).
+func TestKeyHelperSetIgnoresOrderAndRepetition(t *testing.T) {
+	cases := []struct {
+		name   string
+		a, b   []string
+		reason string
+	}{
+		{"reordered", []string{"requirePermission", "requireRole"}, []string{"requireRole", "requirePermission"},
+			"baseline order follows registration order; the provider's map has no order"},
+		{"duplicated", []string{"requirePermission", "requirePermission"}, []string{"requirePermission"},
+			"a hand-edited baseline can repeat a name (Load does not dedupe); the provider's map collapses it"},
+		{"empty vs nil", []string{}, nil,
+			"no project helper either way: baseline.RecognizedAuthzHelpers returns nil, a caller may pass []"},
+	}
+	content := []byte("x")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &cache.Cache{Analyzer: "analyzer-a", AuthzHelpers: tc.a}
+			b := &cache.Cache{Analyzer: "analyzer-a", AuthzHelpers: tc.b}
+			if a.Key("f.ts", content) != b.Key("f.ts", content) {
+				t.Errorf("%q and %q keyed differently, but they are the same recognized set (%s)", tc.a, tc.b, tc.reason)
+			}
+		})
+	}
+}
+
+// Key must not reorder the caller's slice while canonicalising it: the sensor
+// hands in the very slice the provider and the response were built from.
+func TestKeyDoesNotMutateTheHelperSlice(t *testing.T) {
+	helpers := []string{"b", "a", "b"}
+	c := &cache.Cache{Analyzer: "analyzer-a", AuthzHelpers: helpers}
+	_ = c.Key("f.ts", []byte("x"))
+	if got := strings.Join(helpers, ","); got != "b,a,b" {
+		t.Errorf("Key mutated the helper slice to %q", got)
+	}
+}

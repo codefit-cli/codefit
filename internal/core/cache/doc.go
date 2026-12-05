@@ -1,9 +1,10 @@
 // Package cache is the content-hash finding cache (PRD §19, optimization 2).
 // Each analysed file's RAW output — findings and mapped surface, before path
-// criticality is applied — is stored under a key naming the analyzer, the file's
-// path and the file's bytes. A hit means the same analyzer already analysed
-// exactly those bytes at exactly that path, so a recurring full scan costs about
-// as much as an incremental one.
+// criticality is applied — is stored under a key naming the analyzer, its
+// run-time settings, the set of recognized authorization helpers, the file's
+// path and the file's bytes. A hit means the same analyzer, under the same
+// settings and helper set, already analysed exactly those bytes at exactly that
+// path, so a recurring full scan costs about as much as an incremental one.
 //
 // That affordability is the point, not speed for its own sake: the full scan is
 // the honest one — the only scan that can prune the baseline, and the only one

@@ -165,7 +165,7 @@ not merely equivalent — that is the property the implementation is tested agai
 cache that could change the output would be a blind spot, not an optimization. Every file is
 still opened, still counted and still reported; the cache decides only what is **recomputed**.
 
-Four things worth knowing:
+A few things worth knowing:
 
 - **It exists so the full scan stays affordable, not for speed as such.** The full scan is
   the honest one: it is the only scan that can prune the baseline and the only one whose
@@ -176,6 +176,17 @@ Four things worth knowing:
   rules can never serve you a verdict computed under the old ones. The cost of that
   guarantee is that **every new binary orphans the previous generation of entries** — which
   is why the store cleans up after itself.
+- **Changing the registered authorization helpers is a miss, not a reuse.** The key also
+  covers the parser settings codefit reads from the environment (TypeScript) and the set of
+  authorization helpers registered for the project's language in the baseline. Registering or
+  unregistering one with `codefit-baseline-register-authz-helper` or
+  `codefit-baseline-unregister-authz-helper` makes every file a miss on the next scan, so an
+  endpoint whose only recognized guard was a helper you just removed is re-analysed and reads
+  as unguarded. The order of the helpers and a repeated name do not change the key. Entries
+  written under the previous set are not deleted at that moment: they age out with the
+  cleanup below, and are reused if the same set comes back. Path criticality and the test
+  severity mode are not part of the key because they are applied after the cache, to cached
+  and fresh results alike.
 - **The store bounds itself, and only touches what it wrote.** Entries are grouped by the
   binary that produced them, and opening the cache keeps **three groups** — the current one
   always, plus the two most recently *written* others — drops entries in the current group

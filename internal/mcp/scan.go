@@ -132,7 +132,9 @@ func runSecurity(root, language string, helpers []string, scp scope.Scope) (find
 		return findings.SensorResult{}, fmt.Errorf("loading project config: %w", err)
 	}
 	ctx := auditctx.AuditContext{ProjectRoot: root, Language: language, Config: cfg, Scope: scp}
-	res, err := security.New(provider).Run(ctx)
+	// The sensor is told the SAME helpers the provider was built with, so the
+	// finding cache keys on them (false-all-clears S3).
+	res, err := security.New(provider, security.WithAuthzHelpers(helpers)).Run(ctx)
 	if err != nil {
 		return findings.SensorResult{}, fmt.Errorf("security scan: %w", err)
 	}
