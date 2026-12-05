@@ -138,6 +138,18 @@ because none of them changes what codefit reads in the handler body:
 - the **database schema** items in the `db` section — they have no gap notion, so the baseline
   keeps hiding them by fingerprint alone, as before.
 
+Two limits of the record itself:
+
+- **The response budget.** `scan-all` records every observed item's state whenever it saves the
+  baseline, also when the [budget](#the-tools) withheld the endpoint the item belongs to. A
+  reopened item on a withheld endpoint is then recorded as seen and is not named on a later
+  scan: "shown once" holds only for endpoints the response names — the same thing that
+  already happens to new items on a first scan.
+- **Mixed codefit versions.** An older codefit that re-saves `.codefit-baseline` strips the
+  records. Every later `scan-all` by a newer codefit then shows again, once, every item that has
+  a gap, as `unrecorded`, and a weakening that happened in between is reported as
+  `unrecorded`, not `weakened`.
+
 `blocked` is unaffected: a reopened surface item is a question, never a block.
 
 ## Files not parsed whole

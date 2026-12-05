@@ -1597,9 +1597,19 @@ exists to prevent — so they get their own answer
   handler's guard, so a handler relying on it already had a gap and stays known when the
   middleware goes; (4) the **DB schema** items in the `db` section — they have no gap
   notion, so the baseline keeps hiding them by fingerprint alone. Pinned through the real
-  handlers by `TestScanAll_HelperBodyChangeIsNotCovered`,
-  `TestScanAll_RecognizedGuardSwappedOrOneOfTwoRemovedIsNotCovered` and
-  `TestScanAll_AppLevelMiddlewareRemovalIsNotCovered`.
+  scan-all handler by `TestScanAll_HelperBodyChangeIsNotCovered`,
+  `TestScanAll_RecognizedGuardSwappedOrOneOfTwoRemovedIsNotCovered`,
+  `TestScanAll_AppLevelMiddlewareRemovalIsNotCovered`,
+  `TestScanAll_NestGlobalGuardRemovalIsNotCovered` and
+  `TestScanAll_DBSchemaItemKeepsThePreviousBaselineBehaviour`, and in the core by
+  `TestDiff_ObservationWithoutAGateKeepsThePreviousBehaviour`. Two limits of the record
+  itself: (5) scan-all records every observed item's state whenever it saves the
+  baseline, also when the response budget withheld the item's endpoint, so a reopened
+  item on a withheld endpoint is recorded as seen and is not named on a later scan —
+  "shown once" holds only for endpoints the response names, as for new items on a first
+  scan; (6) an older codefit that re-saves the baseline strips the records, so every
+  later scan by a newer codefit shows again, once, every item with a gap as
+  `unrecorded`, and a weakening in between is reported as `unrecorded`, not `weakened`.
 - **SQL-DDL dialect known limits (declared, not silent).** [id: db.sqlddl-dialect-limits] (1) A T-SQL routine
   body is captured to the `GO` batch separator (or EOF), so a `CREATE TABLE`-shaped
   fragment inside a `GO`-batched procedure/trigger body is **absorbed into the

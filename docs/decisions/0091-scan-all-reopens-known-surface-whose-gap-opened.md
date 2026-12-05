@@ -82,8 +82,26 @@ None of these changes a fact codefit reads in the handler body, so the record ca
   guard, so a handler relying on it already had a gap and stays known when it goes;
 - the **DB schema** categories — no gap notion.
 
-Each is pinned by a negative test through the real handlers and declared in `COVERAGE.md`
-(`ts.baseline-reopen-limits`).
+Each is pinned by a negative test through the real scan-all handler and declared in
+`COVERAGE.md` (`ts.baseline-reopen-limits`): `TestScanAll_HelperBodyChangeIsNotCovered`,
+`TestScanAll_RecognizedGuardSwappedOrOneOfTwoRemovedIsNotCovered`,
+`TestScanAll_AppLevelMiddlewareRemovalIsNotCovered` (Next.js `middleware.ts`),
+`TestScanAll_NestGlobalGuardRemovalIsNotCovered` (`app.useGlobalGuards`) and
+`TestScanAll_DBSchemaItemKeepsThePreviousBaselineBehaviour`; the core decision for a
+gate-less observation is also pinned by `TestDiff_ObservationWithoutAGateKeepsThePreviousBehaviour`.
+
+Two further limits of the record itself, stated as the code behaves:
+
+- **The response budget.** scan-all records every observed item's state, including the
+  reopened ones, whenever it saves the baseline — also when the response budget withheld the
+  endpoint the item belongs to. A reopened item on a withheld endpoint is therefore recorded
+  as seen and is not named on a later scan: "shown once" holds only for endpoints the response
+  names. New items on a first scan already behave this way; this change does not alter the
+  budget step.
+- **Mixed binary versions.** An older codefit that re-saves the baseline strips the records.
+  Every later scan by a newer codefit then shows again, once, every item that has a gap, as
+  `unrecorded`; a weakening that happened in between is reported as `unrecorded`, not
+  `weakened`.
 
 ## Consequences
 
@@ -98,6 +116,6 @@ Each is pinned by a negative test through the real handlers and declared in `COV
   weakened.
 - The baseline file grows by a few lines per gated item (`gate`, `gap`, `facts`). Mixed binary
   versions on one repository keep working: an older binary drops the field, and the newer
-  one treats those items as unrecorded.
+  one treats those items as unrecorded — with the cost stated above under the record's limits.
 - The README claim that editing the code makes stale knowledge expire on its own was true only
   for edits to the fingerprint's anchor; it is corrected in the same change.

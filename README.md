@@ -154,8 +154,9 @@ was withheld, so a cut list can never be mistaken for a complete one.
 
 Audit results live in a committed file — team knowledge, not one machine's. Each
 item is identified by a hash of its category, its file and a short anchor of its
-**content** — the handler's or the call's first line — so moving code changes
-nothing, and editing that anchor starts a new item. Editing the rest of the body
+**content** — in TypeScript the handler's or the call's first line, in Go `func`
+plus the handler's name — so moving code changes nothing, and editing that anchor
+starts a new item. Editing the rest of the body
 does **not** change the identity, so codefit also stores whether each item had a
 gap when it last saw it: a known item whose gap opens under the same identity — a
 guard removed from the body, a registered helper unregistered, a `select`
