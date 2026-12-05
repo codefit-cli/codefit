@@ -57,8 +57,9 @@ func TestCache_HelperSetIsPartOfTheKey(t *testing.T) {
 		t.Fatalf("the cold run must analyse the file and recognize the registered helper (calls=%d)", cold.fileCalls)
 	}
 
-	// Same set, other order and a repeat: the providers read a set, so this is
-	// the same input and must HIT.
+	// The same set again, with the name repeated: the providers read a set, so
+	// this is the same input and must HIT. (Order is covered at key level by
+	// internal/core/cache's TestKeyHelperSetIgnoresOrderAndRepetition.)
 	_, same := runWithHelpers(t, root, dir, []string{"requirePermission", "requirePermission"})
 	if same.fileCalls != 0 {
 		t.Errorf("the same helper set re-analysed %d file(s) — the cache never hits", same.fileCalls)
