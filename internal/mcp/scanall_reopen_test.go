@@ -303,7 +303,7 @@ export async function POST(req: Request) {
 	}
 	for _, f := range []string{open, helperGuardedFile} {
 		if itemFor(t, root, f, "authz").Gate == nil {
-			t.Errorf("%s must be stamped with a record after the scan", f)
+			t.Fatalf("%s must be stamped with a record after the scan", f)
 		}
 	}
 	if g := itemFor(t, root, helperGuardedFile, "authz").Gate; g.Gap {
@@ -405,6 +405,9 @@ export async function POST(req: Request) {
 	registerHelper(t, root, "requirePermission")
 	scanAllIn(t, root, "typescript")
 	before := itemFor(t, root, helperGuardedFile, "authz")
+	if before.Gate == nil {
+		t.Fatalf("fixture: the full scan must record %s, got no record", helperGuardedFile)
+	}
 
 	unregisterHelper(t, root, "requirePermission")
 	narrowed := scanAllIn(t, root, "typescript", other)
@@ -637,5 +640,42 @@ func mustBeAdmin(r *http.Request) {}
 	assertReopened(t, scanAllIn(t, root, "go"), "handlers/h.go", "authz", "weakened")
 	if after := itemFor(t, root, "handlers/h.go", "authz"); after.FP != before.FP {
 		t.Fatalf("fixture: the fingerprint changed, so this is the `changed` path, not the defect")
+	}
+}
+
+// The delta note states only what happened: it mentions a dropped
+// acknowledgement only when a reopening dropped one, and it names no bucket,
+// because a reopened item can land in actionable or in frontier_pending.
+func TestScanAll_ReopenNoteMentionsADroppedAcknowledgementOnlyWhenOneWas(t *testing.T) {
+	reopen := func(t *testing.T, accept bool) string {
+		t.Helper()
+		root := reopenProject(t)
+		mustWrite(t, root, helperGuardedFile, helperGuardedRoute)
+		registerHelper(t, root, "requirePermission")
+		scanAllIn(t, root, "typescript")
+		if accept {
+			fp := itemFor(t, root, helperGuardedFile, "authz").FP
+			if _, err := mcp.HandleBaselineAccept(mcp.BaselineAcceptRequest{Root: root, Fingerprints: []string{fp}, Reason: "guarded"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		unregisterHelper(t, root, "requirePermission")
+		resp := scanAllIn(t, root, "typescript")
+		if resp.Baseline.Reopened != 1 {
+			t.Fatalf("fixture: want one reopening, delta=%+v", resp.Baseline)
+		}
+		return resp.Baseline.Note
+	}
+
+	plain := reopen(t, false)
+	if strings.Contains(plain, "acknowledgement") {
+		t.Errorf("no reopened item carried an acknowledgement, yet the note mentions one: %q", plain)
+	}
+	if strings.Contains(plain, "actionable endpoint") {
+		t.Errorf("the note must not name a bucket the reopened item may not be in: %q", plain)
+	}
+	acked := reopen(t, true)
+	if !strings.Contains(acked, "the acknowledgement on 1 of them was dropped") {
+		t.Errorf("a reopening that dropped an acknowledgement must say so in the note: %q", acked)
 	}
 }

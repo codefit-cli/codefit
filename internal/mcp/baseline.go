@@ -183,7 +183,7 @@ func diffBaseline(prev *baseline.Baseline, observed []baseline.Observed, scanned
 		GoneCandidates:     goneItems(diff.Gone),
 		Reopened:           diff.Counts.Reopened,
 		ReopenedUnrecorded: diff.Counts.ReopenedUnrecorded,
-		Note:               baselineNote(diff.Counts),
+		Note:               baselineNote(diff.Counts, acknowledgementsDropped(prev, diff)),
 	}
 	applyAgentReasoning(&delta, diff.Next)
 	return diff, delta
@@ -411,7 +411,30 @@ func goneItems(items []baseline.Item) []GoneItem {
 	return out
 }
 
-func baselineNote(c baseline.Counts) string {
+// acknowledgementsDropped counts the reopened items whose acknowledgement this
+// pass dropped (ADR 0091 point 6): a weakened item that the previous baseline
+// had acknowledged. It reads the two inputs Diff already decided on, so the note
+// can say an acknowledgement was dropped only when one was.
+func acknowledgementsDropped(prev *baseline.Baseline, diff baseline.DiffResult) int {
+	if len(diff.Reopened) == 0 {
+		return 0
+	}
+	acked := map[string]bool{}
+	for _, it := range prev.Items {
+		if it.Ack != nil {
+			acked[it.FP] = true
+		}
+	}
+	n := 0
+	for fp, r := range diff.Reopened {
+		if r.Cause == baseline.CauseWeakened && acked[fp] {
+			n++
+		}
+	}
+	return n
+}
+
+func baselineNote(c baseline.Counts, acksDropped int) string {
 	note := fmt.Sprintf("%d new, %d changed, %d known, %d acknowledged, %d gone",
 		c.New, c.Changed, c.Known, c.Acknowledged, c.Gone)
 	if c.AffirmationsShown > 0 {
@@ -421,10 +444,13 @@ func baselineNote(c baseline.Counts) string {
 	// ordinary scan stays byte-identical to the one before ADR 0091.
 	if c.Reopened > 0 {
 		note += fmt.Sprintf("; %d reopened — known or acknowledged surface shown again, named with its cause and "+
-			"reason on its actionable endpoint (`reopened`): %d had no gap when last recorded and has one now "+
-			"(weakened; an acknowledgement on it was dropped), %d carried no gap record and has a gap now "+
-			"(unrecorded; codefit cannot tell whether it changed). Each is known again on the next scan",
+			"reason on its endpoint (`reopened`): %d had no gap when last recorded and has one now (weakened), "+
+			"%d carried no gap record and has a gap now (unrecorded; codefit cannot tell whether it changed)",
 			c.Reopened, c.Reopened-c.ReopenedUnrecorded, c.ReopenedUnrecorded)
+		if acksDropped > 0 {
+			note += fmt.Sprintf("; the acknowledgement on %d of them was dropped", acksDropped)
+		}
+		note += ". Each is known again on the next scan"
 	}
 	if c.Gone > 0 {
 		note += "; gone items are prune candidates"
