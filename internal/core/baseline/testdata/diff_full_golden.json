@@ -9,12 +9,14 @@
     "new1": true,
     "replacedNew": true
   },
+  "Reopened": {},
   "Gone": [
     {
       "FP": "goneOld",
       "Category": "authz",
       "File": "src/c.ts",
       "Snippet": "handler",
+      "Gate": null,
       "AgentVerdicts": null,
       "Ack": null
     }
@@ -25,7 +27,9 @@
     "Known": 1,
     "Acknowledged": 1,
     "Gone": 1,
-    "AffirmationsShown": 1
+    "AffirmationsShown": 1,
+    "Reopened": 0,
+    "ReopenedUnrecorded": 0
   },
   "Next": {
     "Version": "1",
@@ -35,6 +39,7 @@
         "Category": "db-fk-no-index",
         "File": "prisma/schema.prisma",
         "Snippet": "userId",
+        "Gate": null,
         "AgentVerdicts": null,
         "Ack": null
       },
@@ -43,6 +48,7 @@
         "Category": "overfetch",
         "File": "src/a.ts",
         "Snippet": "select *",
+        "Gate": null,
         "AgentVerdicts": null,
         "Ack": null
       },
@@ -51,6 +57,7 @@
         "Category": "idor",
         "File": "src/b.ts",
         "Snippet": "findUnique",
+        "Gate": null,
         "AgentVerdicts": null,
         "Ack": {
           "Reason": "owner check upstream",
@@ -63,6 +70,7 @@
         "Category": "security",
         "File": "src/e.ts",
         "Snippet": "Possible hardcoded API key",
+        "Gate": null,
         "AgentVerdicts": null,
         "Ack": null
       },
@@ -71,6 +79,7 @@
         "Category": "overfetch",
         "File": "src/d.ts",
         "Snippet": "new snippet",
+        "Gate": null,
         "AgentVerdicts": null,
         "Ack": null
       },
@@ -79,6 +88,7 @@
         "Category": "authz",
         "File": "src/c.ts",
         "Snippet": "handler",
+        "Gate": null,
         "AgentVerdicts": null,
         "Ack": null
       }

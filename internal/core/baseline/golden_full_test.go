@@ -41,7 +41,11 @@ func goldenScenario() (*baseline.Baseline, []baseline.Observed, map[string]bool)
 // Test contract item 1: a FULL scope through Diff produces a delta
 // byte-identical to the one the pre-scope implementation produced. The golden
 // was captured from that implementation, so it is a floor, not a snapshot of the
-// new code's own opinion — which is why nothing here can rewrite it.
+// new code's own opinion — which is why nothing here can rewrite it. It was
+// edited once, by hand, for ADR 0091: the only change is the new fields with their
+// zero values ("Reopened": {}, Counts.Reopened / ReopenedUnrecorded: 0, and
+// "Gate": null on every item, since no observation here carries a gate). Every
+// pre-existing value is byte-for-byte what it was.
 func TestDiff_FullScope_ByteIdenticalToPreScopeDelta(t *testing.T) {
 	prev, observed, scanned := goldenScenario()
 	got, err := json.MarshalIndent(baseline.Diff(prev, observed, scanned, scope.Full()), "", "  ")

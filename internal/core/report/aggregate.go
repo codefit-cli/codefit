@@ -55,8 +55,30 @@ type Concern struct {
 	// The agent passes it to codefit-baseline-accept / -prune.
 	Fingerprint string `json:"fingerprint,omitempty"`
 	// Baseline is the concern's delta vs the previous baseline, set by the scan-all
-	// handler: "new" | "changed" | "known" | "acknowledged" (empty when no baseline).
+	// handler: "new" | "changed" | "known" | "acknowledged" | "reopened" (empty
+	// when no baseline).
 	Baseline string `json:"baseline,omitempty"`
+	// ReopenCause and ReopenReason are set only when Baseline is "reopened" (ADR
+	// 0091): the cause ("weakened" | "unrecorded") and why the item the baseline
+	// had silenced is shown again.
+	ReopenCause  string `json:"reopen_cause,omitempty"`
+	ReopenReason string `json:"reopen_reason,omitempty"`
+}
+
+// ReopenedConcern names one concern of an actionable endpoint that the baseline
+// had silenced and scan-all shows again (ADR 0091). It is LIGHT on purpose —
+// fingerprint, category, cause and reason — and rides on the endpoint it
+// belongs to, so it is withheld with that endpoint by the response budget and
+// never forms a list of its own outside it.
+//
+// Cause is "weakened" (the item had no gap when last recorded and has one now)
+// or "unrecorded" (the item was recorded before codefit stored a gap state and
+// has a gap now — codefit does not claim it weakened).
+type ReopenedConcern struct {
+	Fingerprint string `json:"fingerprint"`
+	Category    string `json:"category"`
+	Cause       string `json:"cause"`
+	Reason      string `json:"reason"`
 }
 
 const (
@@ -224,6 +246,9 @@ type ActionableEndpoint struct {
 	// Deterministic carries the endpoint's deterministic concerns in full (see the
 	// type comment). Empty on the ordinary endpoint, whose concerns are all surface.
 	Deterministic []Concern `json:"deterministic_concerns,omitempty"`
+	// Reopened names the endpoint's concerns whose baseline state is "reopened"
+	// (ADR 0091). Empty on every endpoint scan-all did not reopen anything on.
+	Reopened []ReopenedConcern `json:"reopened,omitempty"`
 }
 
 // gapOrder is the gap kinds hardest first — the same ranking AggregateEndpoints
@@ -266,6 +291,7 @@ func NameActionable(eps []EndpointReport) []ActionableEndpoint {
 				present[c.Gap] = true
 			}
 		}
+		n.Reopened = reopenedOf(ep)
 		for _, g := range gapOrder {
 			if present[g] {
 				n.Gaps = append(n.Gaps, g)
@@ -288,6 +314,26 @@ type FrontierEndpoint struct {
 	Line       int      `json:"line,omitempty"`
 	Method     string   `json:"method,omitempty"`
 	Categories []string `json:"categories"`
+	// Reopened is ActionableEndpoint.Reopened for a frontier endpoint: a concern
+	// whose data leaves the body (local_access_detected=false) can still carry a
+	// gap — an authz item with no recognized guard — and so can be reopened (ADR
+	// 0091). Without this, the endpoint would be back in a bucket with the cause
+	// and reason of its reopening dropped on the way.
+	Reopened []ReopenedConcern `json:"reopened,omitempty"`
+}
+
+// reopenedOf names an endpoint's concerns whose baseline state is "reopened",
+// in concern order. nil when there are none, so the field stays omitted.
+func reopenedOf(ep EndpointReport) []ReopenedConcern {
+	var out []ReopenedConcern
+	for _, c := range ep.Concerns {
+		if c.Baseline == "reopened" {
+			out = append(out, ReopenedConcern{
+				Fingerprint: c.Fingerprint, Category: c.Category, Cause: c.ReopenCause, Reason: c.ReopenReason,
+			})
+		}
+	}
+	return out
 }
 
 // ResolvedCleanEndpoint names an endpoint codefit resolved LOCALLY and found
@@ -331,6 +377,7 @@ func ClassifyEndpoints(eps []EndpointReport) (actionable []EndpointReport, resol
 				Line:       ep.Line,
 				Method:     ep.Method,
 				Categories: categoriesOf(ep),
+				Reopened:   reopenedOf(ep),
 			})
 		case ep.Actionable > 0:
 			actionable = append(actionable, ep)
@@ -480,14 +527,34 @@ func concernFromSurface(it findings.SurfaceItem) Concern {
 // through to resolved_clean (which would print a false "no gap found" affirmation
 // over a real N+1 — worse than not detecting it at all).
 func surfaceGap(it findings.SurfaceItem) (bool, string) {
+	_, actionable, gap := surfaceGate(it)
+	return actionable, gap
+}
+
+// SurfaceGate exposes the gate above for the baseline record (ADR 0091): gated
+// is true when the item's category HAS a gate notion (a case below), and gap is
+// whether that gate found an actionable gap — the very value the concern's
+// Actionable carries in the endpoint buckets. It is a wrapper, not a second
+// implementation: the baseline must record exactly what the buckets classify
+// by, or a reopening would disagree with the bucket it lands in.
+func SurfaceGate(it findings.SurfaceItem) (gated, gap bool) {
+	gated, gap, _ = surfaceGate(it)
+	return gated, gap
+}
+
+// surfaceGate is the single gate behind surfaceGap and SurfaceGate. Every case
+// of the switch is a category with a gate notion; a category that reaches no
+// case has none (gated=false), and is never read as "no gap".
+func surfaceGate(it findings.SurfaceItem) (gated, actionable bool, gap string) {
 	switch it.Category {
 	case "idor":
 		if it.StructuralFacts["local_access_detected"] {
-			return true, gapAccess
+			return true, true, gapAccess
 		}
+		return true, false, ""
 	case "authz":
 		if !it.StructuralFacts["known_authz_detected"] {
-			return true, gapAccess
+			return true, true, gapAccess
 		}
 		// A detected guard answers the authz question only when it DECIDED
 		// something here. A helper whose RESULT IS DISCARDED gates nothing at
@@ -502,16 +569,18 @@ func surfaceGap(it findings.SurfaceItem) (bool, string) {
 		// known_authz_detected against an empty helper set. Only a fact that is
 		// PRESENT and false raises the gap.
 		if used, stated := it.StructuralFacts["authz_result_used"]; stated && !used {
-			return true, gapAccess
+			return true, true, gapAccess
 		}
+		return true, false, ""
 	case "overfetch":
 		if !it.StructuralFacts["field_limiting_detected"] {
-			return true, gapExposure
+			return true, true, gapExposure
 		}
+		return true, false, ""
 	case "nplus1":
-		return true, gapEfficiency
+		return true, true, gapEfficiency
 	}
-	return false, ""
+	return false, false, ""
 }
 
 func certaintyRank(c CertaintyLevel) int {
