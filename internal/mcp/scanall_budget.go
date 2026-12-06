@@ -100,6 +100,9 @@ func withheldBy(resp ScanAllResponse, drop, budget int, stillOver bool) ScanAllR
 	out.FrontierPending.Withheld = dropFrontier
 	out.Actionable.Endpoints = keptActionable
 	out.Actionable.Withheld = dropActionable
+	// The delta note names what THIS rendering names (S11, ADR 0092): rebuilt per
+	// candidate, so the bytes the search measures are the bytes returned.
+	out.Baseline.Note = resp.Baseline.noteAfterBudget(out.Actionable.Endpoints, out.FrontierPending.Endpoints, stillOver)
 
 	total := len(resp.Actionable.Endpoints) + len(resp.ResolvedClean.Endpoints) + len(resp.FrontierPending.Endpoints)
 	out.Budget = BudgetBlock{
@@ -216,7 +219,8 @@ func budgetNote(budget, total, dropActionable, dropClean, dropFrontier int, stil
 	note := fmt.Sprintf("this response did NOT fit its %d-byte budget: %d of %d endpoint(s) are withheld and "+
 		"NOT named here — actionable %d, resolved_clean %d, frontier_pending %d. Each bucket's `count` is still "+
 		"the complete number codefit classified, and `withheld` says how many of those are missing from the "+
-		"list, so what you are reading is a PREFIX of the ranking, not the whole audit. To see the rest, re-run "+
+		"list, so what you are reading is a PREFIX of the ranking, not the whole audit. Withheld endpoints are NOT "+
+		"recorded in the baseline: their new, changed and reopened items are returned again on the next scan. To see the rest, re-run "+
 		"%s narrowed with `changed_files` to the area you care about; any single endpoint's full concerns are "+
 		"always available from %s.",
 		budget, withheld, total, dropActionable, dropClean, dropFrontier, ToolScanAll, ToolScanEndpoint)

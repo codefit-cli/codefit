@@ -31,9 +31,14 @@ type BaselineDelta struct {
 	// scan shows AGAIN (ADR 0091) — their fingerprint did not change, but their
 	// gate did, or they carried no gate record and have a gap now.
 	// ReopenedUnrecorded is the part of Reopened with that second cause. Both are
-	// ALWAYS present, like the counts above: a zero is a measurement. Each
-	// reopened item is named, with its cause and reason, on the actionable
-	// endpoint it belongs to (`reopened`), never in a list of its own here.
+	// ALWAYS present, like the counts above: a zero is a measurement, and both
+	// count every reopened item observed, named or not. Each reopened item is
+	// named, with its cause and reason, in `reopened` on the endpoint it belongs
+	// to — an actionable or a frontier_pending endpoint; a resolved_clean one has
+	// no gap and so can never carry one — never in a list of its own here. It is
+	// named only when the response renders that endpoint: one the budget withheld
+	// is not named, is not recorded, and is reopened again on the next scan (ADR
+	// 0092).
 	Reopened           int `json:"reopened"`
 	ReopenedUnrecorded int `json:"reopened_unrecorded"`
 
@@ -103,6 +108,15 @@ type BaselineDelta struct {
 	AgentReasoningNote string `json:"agent_reasoning_note,omitempty"`
 
 	Note string `json:"note"`
+
+	// counts and ackDroppedOn are what the note is rebuilt from once the response
+	// budget has decided which endpoints the response names (noteAfterBudget):
+	// the complete counts, and the fingerprints of the reopened items whose
+	// acknowledgement a weakening drops — dropped only for the ones the response
+	// names, since an unnamed one keeps its previous item (S11, ADR 0092).
+	// Unexported: never serialized, never part of the response's shape.
+	counts       baseline.Counts
+	ackDroppedOn map[string]bool
 }
 
 // MaxRenderedReasoned caps how many reasoned items and how many conflicts the
@@ -176,6 +190,7 @@ type ConflictItem struct {
 // having "known" items the reader never saw.
 func diffBaseline(prev *baseline.Baseline, observed []baseline.Observed, scanned map[string]bool, files scope.Scope) (baseline.DiffResult, BaselineDelta) {
 	diff := baseline.Diff(prev, observed, scanned, files)
+	ackDroppedOn := acknowledgementsDroppedOn(prev, diff)
 	delta := BaselineDelta{
 		New: diff.Counts.New, Changed: diff.Counts.Changed, Known: diff.Counts.Known,
 		Acknowledged: diff.Counts.Acknowledged, Gone: diff.Counts.Gone,
@@ -183,7 +198,12 @@ func diffBaseline(prev *baseline.Baseline, observed []baseline.Observed, scanned
 		GoneCandidates:     goneItems(diff.Gone),
 		Reopened:           diff.Counts.Reopened,
 		ReopenedUnrecorded: diff.Counts.ReopenedUnrecorded,
-		Note:               baselineNote(diff.Counts, acknowledgementsDropped(prev, diff)),
+		// The note as if every endpoint were named and the baseline saved; the
+		// rendering step rewrites it for what the response actually names
+		// (noteAfterBudget).
+		Note:         baselineNote(diff.Counts, len(ackDroppedOn), true),
+		counts:       diff.Counts,
+		ackDroppedOn: ackDroppedOn,
 	}
 	applyAgentReasoning(&delta, diff.Next)
 	return diff, delta
@@ -411,13 +431,15 @@ func goneItems(items []baseline.Item) []GoneItem {
 	return out
 }
 
-// acknowledgementsDropped counts the reopened items whose acknowledgement this
-// pass dropped (ADR 0091 point 6): a weakened item that the previous baseline
-// had acknowledged. It reads the two inputs Diff already decided on, so the note
-// can say an acknowledgement was dropped only when one was.
-func acknowledgementsDropped(prev *baseline.Baseline, diff baseline.DiffResult) int {
+// acknowledgementsDroppedOn is the set of reopened items whose acknowledgement
+// a weakening drops (ADR 0091 point 6): a weakened item that the previous
+// baseline had acknowledged. It reads the two inputs Diff already decided on.
+// The acknowledgement is dropped only for the ones the response names — an
+// unnamed one keeps its previous item, acknowledgement included (ADR 0092) — so
+// the note counts this set against the rendered endpoints (noteAfterBudget).
+func acknowledgementsDroppedOn(prev *baseline.Baseline, diff baseline.DiffResult) map[string]bool {
 	if len(diff.Reopened) == 0 {
-		return 0
+		return nil
 	}
 	acked := map[string]bool{}
 	for _, it := range prev.Items {
@@ -425,16 +447,54 @@ func acknowledgementsDropped(prev *baseline.Baseline, diff baseline.DiffResult) 
 			acked[it.FP] = true
 		}
 	}
-	n := 0
+	out := map[string]bool{}
 	for fp, r := range diff.Reopened {
 		if r.Cause == baseline.CauseWeakened && acked[fp] {
-			n++
+			out[fp] = true
 		}
 	}
-	return n
+	return out
 }
 
-func baselineNote(c baseline.Counts, acksDropped int) string {
+// noteAfterBudget is the delta's note as the rendered response can state it. It
+// changes nothing unless something reopened: an ordinary note stays the one
+// diffBaseline wrote, byte for byte. When something did, the dropped
+// acknowledgements counted are only those on reopened items the rendered
+// endpoints name (`reopened` on actionable and frontier_pending endpoints — the
+// only buckets a reopened item can be in), and the closing sentence says
+// whether the response is recorded at all: a still-over response saves nothing.
+//
+// It is called for every candidate rendering the budget search measures, so the
+// bytes it adds are measured with the rest. With the baseline saved it can only
+// be as long as the note it replaces or shorter (fewer acknowledgements, never
+// more), so it cannot push a fitting response over its budget.
+func (d BaselineDelta) noteAfterBudget(actionable []report.ActionableEndpoint, frontier []report.FrontierEndpoint, stillOver bool) string {
+	if d.Reopened == 0 {
+		return d.Note
+	}
+	if stillOver {
+		return baselineNote(d.counts, 0, false) // nothing is recorded, so nothing is dropped
+	}
+	var named []report.ReopenedConcern
+	for _, ep := range actionable {
+		named = append(named, ep.Reopened...)
+	}
+	for _, ep := range frontier {
+		named = append(named, ep.Reopened...)
+	}
+	dropped := map[string]bool{}
+	for _, r := range named {
+		if d.ackDroppedOn[r.Fingerprint] {
+			dropped[r.Fingerprint] = true
+		}
+	}
+	return baselineNote(d.counts, len(dropped), true)
+}
+
+// baselineNote states the delta. recorded says whether this response's
+// baseline is saved: false only for a response still over its budget, which
+// records nothing (ADR 0061).
+func baselineNote(c baseline.Counts, acksDropped int, recorded bool) string {
 	note := fmt.Sprintf("%d new, %d changed, %d known, %d acknowledged, %d gone",
 		c.New, c.Changed, c.Known, c.Acknowledged, c.Gone)
 	if c.AffirmationsShown > 0 {
@@ -447,10 +507,15 @@ func baselineNote(c baseline.Counts, acksDropped int) string {
 			"reason on its endpoint (`reopened`): %d had no gap when last recorded and has one now (weakened), "+
 			"%d carried no gap record and has a gap now (unrecorded; codefit cannot tell whether it changed)",
 			c.Reopened, c.Reopened-c.ReopenedUnrecorded, c.ReopenedUnrecorded)
-		if acksDropped > 0 {
-			note += fmt.Sprintf("; the acknowledgement on %d of them was dropped", acksDropped)
+		if !recorded {
+			note += ". This response is over its budget, so the baseline is not saved: each is shown again on the next scan"
+		} else {
+			if acksDropped > 0 {
+				note += fmt.Sprintf("; the acknowledgement on %d of the ones this response names was dropped", acksDropped)
+			}
+			note += ". Each one this response names is recorded and known on the next scan; one on an endpoint the " +
+				"budget withheld is not recorded and is shown again"
 		}
-		note += ". Each is known again on the next scan"
 	}
 	if c.Gone > 0 {
 		note += "; gone items are prune candidates"

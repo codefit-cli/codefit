@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/codefit-cli/codefit/internal/config"
@@ -547,11 +548,16 @@ func handleScanAllScoped(req ScanAllRequest, scp scope.Scope) (ScanAllResponse, 
 //     test can drive the withholding path over a real response instead of having
 //     to synthesise a project with thousands of endpoints.
 func handleScanAllBudgeted(req ScanAllRequest, scp scope.Scope, baselinePath string, budget int) (ScanAllResponse, error) {
-	resp, actionable, next, err := buildScanAll(req, scp, baselinePath)
+	resp, actionable, pending, err := buildScanAll(req, scp, baselinePath)
 	if err != nil {
 		return ScanAllResponse{}, err
 	}
 	rendered, stillOver := withNamedActionable(resp, actionable, budget)
+	// S11 (ADR 0092): what is recorded is decided AFTER the budget step, from what
+	// the response actually named. An item on an endpoint the budget withheld keeps
+	// its previous stored state, so the next scan returns it instead of hiding it
+	// as known from a reader who never saw it.
+	next := pending.diff.NextNaming(namedFingerprints(rendered, pending))
 	// R1 (baseline-write-gate): the baseline is persisted only once the response
 	// has passed EVERY check codefit can perform on its own output.
 	// scoring.MissingWeights and ScopeBlock.Validate() already gated this point —
@@ -582,14 +588,17 @@ func handleScanAllBudgeted(req ScanAllRequest, scp scope.Scope, baselinePath str
 // recomputed over what fit, and the response would be lying about a project it
 // analysed in full.
 //
-// The FOURTH return, next, is the baseline diffBaseline computed but did NOT
+// The THIRD return, pending, carries the diff diffBaseline computed but did NOT
 // persist (R1 of the baseline-write-gate spec): the caller decides whether to
-// save it, and only after the budget-fitting step (fitToBudget's stillOver) has
+// save, and only after the budget-fitting step (fitToBudget's stillOver) has
 // also passed — a check this function cannot perform, because it runs before
-// the response is rendered. next is nil on every error return: an error here
-// means the caller must not save anything, and a nil next makes that the only
-// possible outcome rather than a caller obligation to remember.
-func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (ScanAllResponse, []report.EndpointReport, *baseline.Baseline, error) {
+// the response is rendered. The caller also decides WHAT to save from what the
+// rendered response named (S11, ADR 0092), which is why pending carries the
+// endpoint population and not a finished baseline. pending is nil on every
+// error return: an error here means the caller must not save anything, and a
+// nil pending makes that the only possible outcome rather than a caller
+// obligation to remember.
+func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (ScanAllResponse, []report.EndpointReport, *pendingRecord, error) {
 	// Load the committed baseline ONCE: it provides both the project's registered
 	// authz helpers (recognized during the scan) and the previous items the unified
 	// diff is computed against (diffBaseline reuses this same load — no double read).
@@ -734,7 +743,8 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 	delta.VerdictsNotScored, delta.VerdictsNotScoredNote = vs.NotScored, vs.Note
 
 	// Two presentations of the same diff: endpoints for security, a flat section for db.
-	actionable, clean, frontier := report.ClassifyEndpoints(filterEndpointsByBaseline(endpoints, diff))
+	shown := filterEndpointsByBaseline(endpoints, diff)
+	actionable, clean, frontier := report.ClassifyEndpoints(shown)
 	if dbSection != nil && dbSection.Measured {
 		var filteredSurface []findings.SurfaceItem
 		dbSection.Findings, filteredSurface = filterDBByBaseline(dbRes, diff)
@@ -831,7 +841,7 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 		},
 		Security: securitySection(secRan, req.Language, helpers, secRes, dbRan),
 		DB:       dbSection,
-	}, actionable, diff.Next, nil
+	}, actionable, &pendingRecord{diff: diff, shown: shown, dbFPs: dbFingerprints(dbRes)}, nil
 }
 
 // blockedFor is ScanAllResponse.Blocked (see the field for the census): nil
@@ -1315,5 +1325,66 @@ func collectQueryFilters(root string, exts []string, ex providers.QueryExtractor
 		out = append(out, ff...)
 		return nil
 	})
+	return out
+}
+
+// pendingRecord is what buildScanAll hands its caller for the baseline write:
+// the diff over the COMPLETE observation, every endpoint with a shown concern
+// (the population of the three buckets, before the budget), and the
+// fingerprints of the DB dimension's observations, whose section the budget
+// never withholds.
+type pendingRecord struct {
+	diff  baseline.DiffResult
+	shown []report.EndpointReport
+	dbFPs []string
+}
+
+// namedFingerprints is the set of observed items the rendered response NAMED:
+// every concern of every endpoint it names in any of the three buckets —
+// matched to the complete endpoint reports by the endpoint key, file and line,
+// which AggregateEndpoints groups by and which is therefore unique — plus every
+// item of the DB dimension, whose section the budget never withholds. A concern
+// of a named endpoint counts as named even though actionable and frontier
+// entries do not spell every concern out: the endpoint is what the response
+// hands the reader, and codefit-scan-endpoint returns all of its concerns.
+func namedFingerprints(rendered ScanAllResponse, pending *pendingRecord) map[string]bool {
+	keys := map[string]bool{}
+	for _, ep := range rendered.Actionable.Endpoints {
+		keys[endpointKey(ep.File, ep.Line)] = true
+	}
+	for _, ep := range rendered.ResolvedClean.Endpoints {
+		keys[endpointKey(ep.File, ep.Line)] = true
+	}
+	for _, ep := range rendered.FrontierPending.Endpoints {
+		keys[endpointKey(ep.File, ep.Line)] = true
+	}
+	named := map[string]bool{}
+	for _, ep := range pending.shown {
+		if !keys[endpointKey(ep.File, ep.Line)] {
+			continue
+		}
+		for _, c := range ep.Concerns {
+			named[c.Fingerprint] = true
+		}
+	}
+	for _, fp := range pending.dbFPs {
+		named[fp] = true
+	}
+	return named
+}
+
+func endpointKey(file string, line int) string {
+	return file + ":" + strconv.Itoa(line)
+}
+
+// dbFingerprints is every fingerprint the DB dimension observed this pass.
+func dbFingerprints(dbRes findings.SensorResult) []string {
+	var out []string
+	for _, f := range dbRes.Findings {
+		out = append(out, f.Fingerprint)
+	}
+	for _, it := range dbRes.Surface {
+		out = append(out, it.Fingerprint)
+	}
 	return out
 }

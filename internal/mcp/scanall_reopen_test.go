@@ -684,7 +684,7 @@ func TestScanAll_ReopenNoteMentionsADroppedAcknowledgementOnlyWhenOneWas(t *test
 		t.Errorf("the note must not name a bucket the reopened item may not be in: %q", plain)
 	}
 	acked := reopen(t, true)
-	if !strings.Contains(acked, "the acknowledgement on 1 of them was dropped") {
+	if !strings.Contains(acked, "the acknowledgement on 1 of the ones this response names was dropped") {
 		t.Errorf("a reopening that dropped an acknowledgement must say so in the note: %q", acked)
 	}
 }

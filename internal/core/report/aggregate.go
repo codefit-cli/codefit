@@ -65,11 +65,16 @@ type Concern struct {
 	ReopenReason string `json:"reopen_reason,omitempty"`
 }
 
-// ReopenedConcern names one concern of an actionable endpoint that the baseline
-// had silenced and scan-all shows again (ADR 0091). It is LIGHT on purpose —
-// fingerprint, category, cause and reason — and rides on the endpoint it
-// belongs to, so it is withheld with that endpoint by the response budget and
-// never forms a list of its own outside it.
+// ReopenedConcern names one concern that the baseline had silenced and
+// scan-all shows again (ADR 0091). It is LIGHT on purpose — fingerprint,
+// category, cause and reason — and rides on the endpoint it belongs to: an
+// actionable endpoint (ActionableEndpoint.Reopened) or a frontier one
+// (FrontierEndpoint.Reopened). A resolved_clean endpoint never carries one —
+// a reopened concern has a gap, and resolved_clean means no gap. It never
+// forms a list of its own outside its endpoint, so it is withheld with that
+// endpoint by the response budget: it is named only when its endpoint is
+// rendered, and a withheld one is not recorded as seen, so the next scan
+// reopens it again (ADR 0092).
 //
 // Cause is "weakened" (the item had no gap when last recorded and has one now)
 // or "unrecorded" (the item was recorded before codefit stored a gap state and
