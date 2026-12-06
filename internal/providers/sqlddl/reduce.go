@@ -83,6 +83,10 @@ type builder struct {
 	// no-op leaves no position BY DEFINITION, so absence of a position there is
 	// evidence of nothing.
 	sources map[string]db.SourceStatements
+
+	// downParts records, in source order, every migration down part ParseSchema
+	// recognized and did not apply (ADR 0093, downpart.go).
+	downParts []db.DownPart
 }
 
 func newBuilder(dialect *Dialect) *builder {
@@ -135,6 +139,7 @@ func (b *builder) schema() *db.Schema {
 	if len(b.sources) > 0 {
 		s.Sources = b.sources
 	}
+	s.DownParts = b.downParts
 	return s
 }
 
