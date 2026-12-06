@@ -41,11 +41,15 @@ All notable changes to codefit are documented here. The format is based on
   first line, a guard result no longer used, a `select` removed — was in no bucket on the next
   scan. Each baseline item now also records whether it had a gap when last observed and the
   structural facts behind it (an optional `gate` field; the fingerprint and the file's
-  `version` are unchanged). An item that goes from no gap to a gap is shown once with baseline
-  state `reopened`, `cause: "weakened"` and a reason naming the facts that changed, and an
-  acceptance on it is dropped; an item that gets stronger stays hidden. An entry written before
-  this change has no record: it is shown once with `cause: "unrecorded"` only if it has a gap
-  now, so the first scan after upgrading shows those once. New counts `baseline.reopened` and
+  `version` are unchanged). An item that goes from no gap to a gap is shown with baseline state
+  `reopened`, `cause: "weakened"` and a reason naming the facts that changed until a scan-all
+  response names its endpoint (one the response budget withheld is shown again), and an
+  acceptance on it is dropped when a response names it; an item that gets stronger stays
+  hidden. Accepting an item resets its "no gap" record, so an item accepted and then weakened
+  with no scan-all naming it in between comes back as `cause: "unrecorded"` and keeps its
+  acceptance. An entry written before this change has no record: it is shown with
+  `cause: "unrecorded"` only if it has a gap now, until a response names its endpoint, so the
+  first scans after upgrading show those. New counts `baseline.reopened` and
   `baseline.reopened_unrecorded` (always present); each reopened item is named on its endpoint
   in `reopened[]`. Not caught, and declared in `COVERAGE.md` (`ts.baseline-reopen-limits`): a
   registered helper's own body that stops checking, one recognized guard swapped for another,

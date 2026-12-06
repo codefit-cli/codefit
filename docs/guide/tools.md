@@ -155,8 +155,8 @@ Two limits of the record itself:
   has named yet is not in the baseline, so `codefit-baseline-accept` on it fails with "not in
   the baseline".
 - **Mixed codefit versions.** An older codefit that re-saves `.codefit-baseline` strips the
-  records. Every later `scan-all` by a newer codefit then shows again, once, every item that has
-  a gap, as `unrecorded`, and a weakening that happened in between is reported as
+  records. Every later `scan-all` by a newer codefit then shows again every item that has a gap,
+  as `unrecorded`, until a response names its endpoint, and a weakening that happened in between is reported as
   `unrecorded`, not `weakened`.
 
 `blocked` is unaffected: a reopened surface item is a question, never a block.

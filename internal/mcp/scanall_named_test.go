@@ -582,6 +582,54 @@ func TestScanAllNamed_NoRoomForAnyDroppableEndpointMakesNoProgress(t *testing.T)
 	}
 }
 
+// S11 point 6, the way forward, through the real handler: after a full scan
+// that withheld an actionable endpoint, a scan narrowed with changed_files to
+// that endpoint's file names it, and every one of its items comes back as NEW —
+// none known. Before S11 the withheld items had been recorded as seen, so the
+// narrowed scan returned them as known and the endpoint was in no bucket.
+func TestScanAllNamed_ScanNarrowedToAWithheldFileReturnsItsItemsAsNew(t *testing.T) {
+	root := t.TempDir()
+	budgetFixture(t, root)
+	path := filepath.Join(root, baseline.Name)
+	budget := budgetWhere(t, root, path, func(r ScanAllResponse) bool {
+		return fitsAndWithholds(1)(r) && r.Actionable.Withheld >= 2
+	})
+	actionableAtFull := map[string]bool{}
+	cp := filepath.Join(t.TempDir(), baseline.Name)
+	for _, ep := range scanAt(t, root, cp, ResponseBudgetBytes).Actionable.Endpoints {
+		actionableAtFull[ep.File+":"+strconv.Itoa(ep.Line)] = true
+	}
+
+	named := renderedKeys(scanAt(t, root, path, budget))
+	fileOf := func(key string) string { return key[:strings.LastIndex(key, ":")] }
+	namedFiles := map[string]bool{}
+	for key := range named {
+		namedFiles[fileOf(key)] = true
+	}
+	// A withheld actionable endpoint in a file the response named nothing in, so
+	// the narrowed scan's delta counts that endpoint's items alone.
+	var withheldKey string
+	var withheldFPs []string
+	for key, fps := range endpointFPs(t, root, path) {
+		if actionableAtFull[key] && !namedFiles[fileOf(key)] && (withheldKey == "" || key < withheldKey) {
+			withheldKey, withheldFPs = key, fps
+		}
+	}
+	if withheldKey == "" {
+		t.Fatal("fixture: the full scan withheld no actionable endpoint in a file it named nothing in — this test proves nothing")
+	}
+	withheldFile := fileOf(withheldKey)
+
+	narrowed := scanAt(t, root, path, ResponseBudgetBytes, withheldFile)
+	if !renderedKeys(narrowed)[withheldKey] {
+		t.Errorf("a scan narrowed to the withheld file %s must name its endpoint %s", withheldFile, withheldKey)
+	}
+	if narrowed.Baseline.New != len(withheldFPs) || narrowed.Baseline.Known != 0 {
+		t.Errorf("a scan narrowed to the withheld file %s must return its %d items as new and none known, delta = %+v",
+			withheldFile, len(withheldFPs), narrowed.Baseline)
+	}
+}
+
 // S11 point 6, second declared form: accepting a NEW item that no response
 // ever named fails with "not in the baseline" — the item is not stored, so
 // there is nothing to acknowledge until a response names it.
