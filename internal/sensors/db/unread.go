@@ -88,6 +88,16 @@ const (
 	// act on, and it stays true as the resolver grows, while a diagnosis ages
 	// into a lie the moment it does.
 	reasonResolvedNoFiles unreadReason = "they resolved to no readable schema file at all"
+	// reasonUpAddsNothing: benign (ADR 0093). Every statement in the file is
+	// accounted for and none of them adds schema, and part of it is a migration
+	// DOWN section codefit deliberately did not apply. The two benign reasons
+	// above would each misdescribe it: the down part is neither data nor an
+	// idempotent re-declaration, it was recognized and skipped — so it gets its
+	// own words, and the down-part sentence of the same note names the section.
+	reasonUpAddsNothing unreadReason = "every statement in them is accounted for and none of them adds schema: " +
+		"part of each is a migration down part codefit deliberately did not apply (named in the down-part " +
+		"sentence of this note), and the rest, if any, is data, permissions or a re-declaration of schema " +
+		"another source already declares"
 )
 
 // defect reports whether this reason means codefit was BLIND over content that
@@ -143,6 +153,7 @@ type unreadSource struct {
 // to implement.
 func unreadSources(resolution schemaResolution, schema *coredb.Schema) ([]unreadSource, int) {
 	contributed := contributingFiles(schema)
+	downFiles := wholeDownFiles(schema)
 	var out []unreadSource
 	unproductive := 0
 	for _, p := range resolution.Paths {
@@ -155,6 +166,14 @@ func unreadSources(resolution schemaResolution, schema *coredb.Schema) ([]unread
 		for _, src := range p.Files {
 			if contributed[src.Path] {
 				pathContributed = true
+				continue
+			}
+			// A file that is a down part by name was read, recognized and
+			// deliberately not applied (ADR 0093). It is DECLARED by the
+			// down-part sentence, never listed here as unread — and it does NOT
+			// count as a contribution: a path whose only files are down parts
+			// still reached no rule, so it stays unproductive.
+			if downFiles[src.Path] {
 				continue
 			}
 			out = append(out, unreadSource{Path: src.Path, Reason: reasonFor(src.Content, censusOf(schema, src.Path))})
@@ -199,8 +218,11 @@ func censusOf(s *coredb.Schema, path string) coredb.SourceStatements {
 //     traceless file under such a parser fall through to "declares no schema".
 //  4. At least one statement neither in the schema NOR explained: BLINDNESS,
 //     with wording unchanged from before this classification existed.
-//  5. Everything explained, and something was an idempotent re-declaration.
-//  6. Everything explained, and it was all data or permissions.
+//  5. Everything explained, and part of it was a migration down section that
+//     was deliberately not applied (ADR 0093). Before 6 and 7, because each of
+//     their sentences would describe the down statements falsely.
+//  6. Everything explained, and something was an idempotent re-declaration.
+//  7. Everything explained, and it was all data or permissions.
 func reasonFor(content []byte, census coredb.SourceStatements) unreadReason {
 	switch {
 	case sourcetext.ContainsNUL(content):
@@ -211,6 +233,8 @@ func reasonFor(content []byte, census coredb.SourceStatements) unreadReason {
 		return reasonNothingRecognized
 	case census.Unaccounted() > 0:
 		return reasonNothingRecognized
+	case census.Accounted[coredb.OutcomeNotAppliedDownPart] > 0:
+		return reasonUpAddsNothing
 	case census.Accounted[coredb.OutcomeAlreadySatisfied] > 0:
 		return reasonAlreadySatisfied
 	default:
@@ -262,6 +286,21 @@ func contributingFiles(s *coredb.Schema) map[string]bool {
 		mark(w.Pos)
 	}
 	return seen
+}
+
+// wholeDownFiles is the set of source paths the parser recognized as a down
+// part by NAME and did not apply at all (ADR 0093).
+func wholeDownFiles(s *coredb.Schema) map[string]bool {
+	out := map[string]bool{}
+	if s == nil {
+		return out
+	}
+	for _, d := range s.DownParts {
+		if d.WholeFile {
+			out[d.Pos.File] = true
+		}
+	}
+	return out
 }
 
 // declaresSomething reports whether anything survives once whitespace and

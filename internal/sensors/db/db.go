@@ -143,8 +143,12 @@ func (s *Sensor) Audit(ctx auditctx.AuditContext) (Result, error) {
 	// catch, because schema_paths WAS configured.
 	unread, unproductive := unreadSources(resolution, schema)
 	unreadTrace := unreadNote(unread, len(resolution.sources()), len(resolution.Paths))
+	// The down-part declaration (ADR 0093) travels with the floor, including on
+	// a not-measured result: a path whose only files are down parts is
+	// unproductive, and its note must still say why instead of coming back empty.
+	downTrace := downPartNote(schema)
 	if wholeScanUnproductive(unproductive, len(resolution.Paths)) {
-		return notMeasured(unreadTrace), nil
+		return notMeasured(joinTraces(unreadTrace, downTrace)), nil
 	}
 
 	fs, surf := dbrules.Run(schema)
@@ -161,7 +165,7 @@ func (s *Sensor) Audit(ctx auditctx.AuditContext) (Result, error) {
 	surf = append(surf, dwS...)
 
 	surf, suppressed := suppress3NF(surf, cls, override)
-	note := joinTraces(unreadTrace, completenessNote(schema), withheldNote(schema), schemaGateNote(cls, override), suppressed)
+	note := joinTraces(unreadTrace, downTrace, completenessNote(schema), withheldNote(schema), schemaGateNote(cls, override), suppressed)
 
 	stampFingerprints(fs, surf, content)
 
@@ -191,13 +195,17 @@ func notMeasured(note string) Result { return Result{Measured: false, Note: note
 // joinTraces composes the sensor's audit traces into Result.Note (design
 // SS7a). Each trace is INDEPENDENT and self-contained; a trace with nothing
 // to say contributes nothing. Order is FIXED — the unread-source floor, then
-// the measurement inventory, then withholding, then the schema-gate verdict,
-// then suppression — so the note is deterministic and diffable, and so each
+// the down-part declaration (ADR 0093), then the measurement inventory, then
+// withholding, then the schema-gate verdict, then suppression — so the note is
+// deterministic and diffable, and so each
 // trace qualifies the ones after it: "I read nothing at all from schema.sql"
 // changes how "I could not prove 3 tables complete" should be read, which in
 // turn changes how "this schema is not a warehouse" should be read, and that
-// verdict is WHY the suppression line says what it says. FOUR producers share
-// this one channel by construction, never by one overwriting another.
+// verdict is WHY the suppression line says what it says. The down-part
+// declaration sits right after the floor because it qualifies the same thing —
+// which statements of the configured files reached the model at all. Every
+// producer shares this one channel by construction, never by one overwriting
+// another.
 func joinTraces(traces ...string) string {
 	var nonEmpty []string
 	for _, t := range traces {

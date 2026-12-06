@@ -3,6 +3,8 @@ package sqlddl
 import (
 	"regexp"
 	"strings"
+
+	"github.com/codefit-cli/codefit/internal/core/db"
 )
 
 // stmt is one top-level SQL statement with the 1-based line it starts on.
@@ -29,6 +31,13 @@ type stmt struct {
 	// does not prove the statement's tail is intact (see routineBody in
 	// reduce.go for why counting bare string literals here would be unsafe).
 	quotedBlockSeen bool
+
+	// downForm is non-empty when this statement sits in a migration's DOWN
+	// section (ADR 0093, downpart.go): it started after a recognized down
+	// marker and before that tool's next up marker. downLine is that marker's
+	// line. ParseSchema does not apply such a statement; it counts it.
+	downForm db.DownForm
+	downLine int
 }
 
 // termKind is the mechanism that flushed a stmt — the tokenizer-state fact
@@ -91,9 +100,20 @@ func split(src []byte, dialect *Dialect) []stmt {
 	headDecided := false
 	routineHead := false
 
+	// downForm/downLine (ADR 0093): the down section the scan is in, if any.
+	// It only ever changes at a statement BOUNDARY (startLine == 0), from a
+	// line comment — never inside a string, a block comment or a dollar-quoted
+	// body, which are consumed whole by their own cases below — so every
+	// statement carries the state it started in.
+	var downForm db.DownForm
+	downLine := 0
+
 	flush := func(kind termKind) {
 		if t := strings.TrimSpace(buf.String()); t != "" {
-			out = append(out, stmt{text: t, line: startLine, term: kind, quotedBlockSeen: quotedSeen})
+			out = append(out, stmt{
+				text: t, line: startLine, term: kind, quotedBlockSeen: quotedSeen,
+				downForm: downForm, downLine: downLine,
+			})
 		}
 		buf.Reset()
 		startLine = 0
@@ -160,8 +180,22 @@ func split(src []byte, dialect *Dialect) []stmt {
 		switch {
 		case matchLineComment(s, i, dialect.LineComments) > 0:
 			// line comment: skip to newline (not added to the statement)
+			commentStart := i
 			for i < n && s[i] != '\n' {
 				i++
+			}
+			// A migration tool's up/down marker is a line comment, and it is
+			// honoured only at a statement boundary (ADR 0093, downpart.go).
+			if startLine == 0 {
+				column0, leadingBlank := lineCommentPosition(s, commentStart)
+				if m, ok := matchSectionMarker(s[commentStart:i], column0, leadingBlank); ok {
+					switch {
+					case !m.up && downForm == "":
+						downForm, downLine = m.form, line
+					case m.up && m.form == downForm:
+						downForm, downLine = "", 0
+					}
+				}
 			}
 		case c == '/' && i+1 < n && s[i+1] == '*':
 			// block comment (universal, not a dialect field)
