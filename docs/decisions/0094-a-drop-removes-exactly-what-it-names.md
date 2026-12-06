@@ -58,8 +58,12 @@ is as bad as wrongly keeping one.
    <name>` body items), parallel to the model's own slices and tied to the table object.
    An object written without a name has none. The neutral model gains no field, so the
    JSON every existing project produces is unchanged. Names are compared as the reader
-   compares identifiers today (quotes and schema stripped, case kept — case is a later
-   task).
+   compares identifiers today (quotes and schema stripped, case kept — folding case is a
+   later task). Until then a name that matches a recorded one **only when case is
+   ignored** may be that very object — PostgreSQL folds an unquoted `FK_T_P` to `fk_t_p`,
+   and MySQL and SQL Server usually compare names without case — so it is never resolved
+   and never counted as naming nothing: it marks (points 3, 4 and 6). Never removed on a
+   case-insensitive match.
 2. **`ALTER TABLE … DROP` is routed by keyword**: `COLUMN` (and a bare column name where
    the dialect allows one) stays the column drop; `CONSTRAINT <name>`; MySQL's
    `PRIMARY KEY`, `FOREIGN KEY <name>`, `INDEX <name>`, `KEY <name>`, `CHECK <name>`;
@@ -67,11 +71,21 @@ is as bad as wrongly keeping one.
    (`[ CONSTRAINT ] [ IF EXISTS ] constraint_name`). A keyword is a keyword only when the
    grammar's next token is there: PostgreSQL accepts a column named `key`, so
    `DROP key` stays a column drop. `ALTER COLUMN … DROP DEFAULT | NOT NULL | IDENTITY |
-   EXPRESSION` is untouched.
+   EXPRESSION` is untouched. T-SQL's third `DROP` alternative, `PERIOD FOR SYSTEM_TIME`,
+   removes a system-time period, no index and no constraint: alone it is read exactly as
+   before this decision, and as an item of a `DROP` list it is read the same way while the
+   constraint names around it are resolved. The bare `DROP <word>` position was checked
+   against each grammar: T-SQL's disk-based table (`[CONSTRAINT] [IF EXISTS] name`,
+   `COLUMN …`, `PERIOD FOR SYSTEM_TIME`), memory-optimized table (adds `INDEX`) and Azure
+   Synapse/Fabric (`COLUMN`, `[CONSTRAINT] name`); PostgreSQL (`[COLUMN]`, `CONSTRAINT`, and
+   the `ALTER COLUMN` sub-actions above); MySQL (`CHECK`, `CONSTRAINT`, `INDEX`/`KEY`,
+   `PRIMARY KEY`, `FOREIGN KEY`, `[COLUMN]`, and `DROP PARTITION`, which stays on the column
+   path as before).
 3. **`DROP CONSTRAINT <name>`** resolving to exactly one recorded constraint of the table
    in the state just before removes exactly it. Otherwise the table is marked under the
    new closed reason `ReasonUnresolvedDrop`. The one non-mark: `IF EXISTS`, no recorded
-   constraint has the name, and nothing the table holds without a name could carry it.
+   constraint has the name — not even in another case — and nothing the table holds
+   without a name could carry it.
    One inference narrows "could carry it", valid in all three dialects: when an index of
    the table already holds the name, no index-backed constraint of it can (its own index
    would need the same name on the same table). `CASCADE` on a key marks every table
@@ -82,13 +96,17 @@ is as bad as wrongly keeping one.
    `DROP INDEX` can remove (the servers refuse it: PostgreSQL with a "constraint requires
    it" dependency error, SQL Server with error 3723; the PostgreSQL page states it for
    `CONCURRENTLY`), so such entries are not candidates. Unresolved with a table named:
-   that table is marked. Unresolved without one: every table holding an index without a
-   recorded name is marked; with none, the model cannot be wrong about it, and the
-   statement is declared among the statements affecting an unidentified table.
+   that table is marked. Unresolved without one: every table holding an index whose
+   recorded name matches only in another case, and every table holding an index without a
+   recorded name, is marked; with none, the model cannot be wrong about it, and the
+   statement is declared among the statements affecting an unidentified table. A name two
+   tables hold (schema qualifiers collapse in the model) removes neither index and marks
+   both tables.
 5. **MySQL's `ALTER TABLE` drop forms** (`DROP PRIMARY KEY`, `DROP FOREIGN KEY`, `DROP
    INDEX`, `DROP KEY`) mark the table: no project in the census uses them.
 6. **Renames**: `ALTER INDEX … RENAME TO`, `RENAME CONSTRAINT` and MySQL's `RENAME
-   INDEX|KEY` carry the name; an unreadable or ambiguous one forgets it. T-SQL's
+   INDEX|KEY` carry the name; an unreadable or ambiguous one forgets it, and a candidate
+   whose name matches only in another case makes it ambiguous. T-SQL's
    `sp_rename` forgets every recorded name. A table rename is remembered (the model still
    keeps the table under its old name, as before), and a drop on the new name marks the
    table it affects. A forgotten name can only make a later drop mark, never remove the
@@ -127,6 +145,12 @@ to any of the three packages without a row.
 | DW-005, DW-011, DW-020 | census of fact/dimension tables | the whole rule abstains (as for any unproven member) |
 | DB-010, DB-013 | indexes, uniques, primary key crossed with code filters | **abstain (new)** |
 
+**Known limit, unchanged by this decision.** Paradigm detection, the schema gate and the
+3NF suppression (`internal/core/paradigm`) still read a drop-marked table's foreign keys,
+so a foreign key the database no longer has can still give a role to another, proven
+table. The same happens before this decision, where the dropped foreign key was never
+removed at all.
+
 ### Verdict per form
 
 Every form is a row of `internal/providers/sqlddl/drop_forms_test.go`, held to the real
@@ -138,26 +162,30 @@ parser's model and census:
   `ALTER TABLE ONLY`); MySQL `DROP INDEX … ON t` (with `ALGORITHM`/`LOCK`), `DROP
   CONSTRAINT` of a unique index or foreign key; T-SQL `DROP INDEX … ON [schema.]t`,
   `t.name`, `schema.t.name`, `[t].[name]`, `DROP CONSTRAINT [IF EXISTS]`, bare `DROP
-  <constraint>`; a drop after a rename that carried the name;
+  <constraint>`, a list of constraint names around a `PERIOD FOR SYSTEM_TIME` item; a drop
+  after a rename that carried the name;
 - **provably no effect** — a named `CHECK`, a named inline `DEFAULT` (T-SQL), MySQL `DROP
   CHECK`, `IF EXISTS` of a name nothing could carry;
 - **marks** — an unresolved `DROP CONSTRAINT` (auto-generated names included); `IF
   EXISTS` on a table with an unnamed primary key or foreign key; an unresolved `DROP
   INDEX` naming its table, or naming none when a table holds an unnamed index; the four
   MySQL `ALTER` forms; a `CASCADE` drop's referencing tables; a drop on a renamed table's
-  new name; a drop by a name `sp_rename` may have changed;
+  new name; a drop by a name `sp_rename` may have changed; a name that matches a recorded
+  one only in another case (`DROP CONSTRAINT [IF EXISTS]`, `DROP INDEX`, after a rename);
+  a `DROP INDEX` of a name two tables hold;
 - **declared, nothing marked** — a `DROP INDEX` on a table the model does not hold, or
   naming no table when none could hold it (including the name of a dropped constraint's
   index, the census's 2 cases);
 - **unchanged near-misses** — `DROP COLUMN "constraint"`, `DROP "index"`, `DROP key`
-  (PostgreSQL column), MySQL `DROP x`, T-SQL `DROP COLUMN x`, `ALTER COLUMN … DROP
+  (PostgreSQL column), MySQL `DROP x`, T-SQL `DROP COLUMN x`, T-SQL `DROP PERIOD FOR
+  SYSTEM_TIME`, `ALTER COLUMN … DROP
   DEFAULT | NOT NULL | IDENTITY | EXPRESSION`, a `DROP` inside a string, a comment or a
   function body, a drop in a migration's down part.
 
 ## Not handled
 
 What `DROP COLUMN` does to the indexes, keys and foreign keys containing the column, and
-identifier case (a later task, T5); deriving auto-generated names; resolving the MySQL
+folding identifier case (a later task, T5; until then a case-only match marks); deriving auto-generated names; resolving the MySQL
 `ALTER` forms by name; treating `IF EXISTS` on an unknown name as harmless when the table
 holds an unnamed constraint; a named `NOT NULL` dropped by name leaves `Nullable` as it
 was (no rule reads it); T-SQL `ADD CONSTRAINT <name> DEFAULT … FOR <col>` is still not
@@ -186,7 +214,8 @@ before, the table is marked unreduced) — a list of constraint names, `DROP CON
   8.0.19): https://dev.mysql.com/doc/refman/8.0/en/alter-table.html
 - MySQL `DROP INDEX … ON`: https://dev.mysql.com/doc/refman/8.0/en/drop-index.html
 - T-SQL `ALTER TABLE` (`DROP [ CONSTRAINT ] [ IF EXISTS ] constraint_name`, "The keyword
-  CONSTRAINT is optional"):
+  CONSTRAINT is optional", `PERIOD FOR SYSTEM_TIME`, the memory-optimized and Azure
+  Synapse/Fabric syntax blocks):
   https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-table-transact-sql
 - T-SQL `DROP INDEX`: https://learn.microsoft.com/en-us/sql/t-sql/statements/drop-index-transact-sql
 - T-SQL `sp_rename`:

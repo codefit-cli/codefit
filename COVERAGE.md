@@ -2237,9 +2237,11 @@ exists to prevent — so they get their own answer
     a `DROP TABLE` is reduced as before.)
 - **`DROP` of an index or a constraint (ADR 0094).** [id: db.sqlddl-drop-index-and-constraint]
   In SQL migrations, a `DROP` of an index or a constraint removes **exactly** the
-  object it names when codefit recorded that name; when the name does not
-  resolve, the table is marked structure-not-proven, every rule that reads its
-  indexes, keys or foreign keys abstains on it, and the scan note says so.
+  object it names when codefit recorded that exact name. An unresolved drop, or
+  one matching a recorded name only ignoring case, marks the table it can affect
+  structure-not-proven: rules reading its indexes, keys or foreign keys abstain,
+  and the note says so. A `DROP INDEX` that no table could hold is only declared
+  in the note.
   Before this, a standalone `DROP INDEX` was skipped silently and every
   `ALTER TABLE … DROP <word>` was read as a column drop with `<word>` as the
   column's name, so `DROP CONSTRAINT`, `DROP PRIMARY KEY`, `DROP FOREIGN KEY`,
@@ -2253,14 +2255,19 @@ exists to prevent — so they get their own answer
     `ALTER TABLE … ADD CONSTRAINT <name> …`, MySQL's `KEY`/`UNIQUE KEY <name>`
     body items), tied to its table and to the exact object; an object written
     without a name has no recorded name. Names are compared the way the reader
-    compares identifiers (quotes and schema qualifier stripped, case kept). A
-    `DROP` is resolved against the state just before it, so a name dropped and
-    re-created is the re-created object.
+    compares identifiers (quotes and schema qualifier stripped, case kept); a
+    name that matches a recorded one **only when case is ignored** may be that
+    very object (PostgreSQL folds an unquoted name, MySQL and SQL Server usually
+    compare names without case), so it is never resolved and never removes
+    anything: it marks. A `DROP` is resolved against the state just before it,
+    so a name dropped and re-created is the re-created object.
   - **Removes exactly:** `ALTER TABLE … DROP CONSTRAINT [IF EXISTS] <name>
     [CASCADE|RESTRICT]` naming exactly one recorded primary key, unique
     constraint or foreign key of that table (in MySQL a unique index too — there
     the two are one object; T-SQL's bare `ALTER TABLE … DROP <name>` is the same
-    statement); a standalone `DROP INDEX [CONCURRENTLY] [IF EXISTS] <name>[, …]
+    statement; T-SQL's `DROP PERIOD FOR SYSTEM_TIME`, alone or as an item of a
+    `DROP` list, names no index and no constraint and is read as before); a
+    standalone `DROP INDEX [CONCURRENTLY] [IF EXISTS] <name>[, …]
     [CASCADE|RESTRICT]` (PostgreSQL), `DROP INDEX <name> ON <table>` (MySQL,
     T-SQL) and `DROP INDEX <table>.<name>` (T-SQL) naming exactly one recorded
     index. Where PostgreSQL and T-SQL keep indexes and constraints apart, the
@@ -2268,17 +2275,21 @@ exists to prevent — so they get their own answer
   - **Provably no effect** (the table stays proven): a drop of a named `CHECK` or
     `DEFAULT` constraint (the model carries no such object), MySQL's
     `DROP CHECK`, and an `IF EXISTS` drop of a name no recorded constraint of the
-    table has, when the table also holds no constraint written without a name
+    table has, not even in another case, when the table also holds no constraint written without a name
     that the statement could be naming.
   - **Marks the table not proven** — reason *"a DROP of an index or a constraint
     on this table names an object codefit could not resolve, …"*, carrying the
     statement and its `file:line` like every other unproven reason: a
     `DROP CONSTRAINT` whose name does not resolve, including **every drop of an
     auto-generated name** such as PostgreSQL's `<table>_<column>_fkey`, which
-    codefit does not derive; a `DROP INDEX` that names its table and does not
-    resolve; a `DROP INDEX` that names no table and does not resolve, which marks
-    every table holding an index without a recorded name (when none holds one,
-    the model cannot be wrong about it and nothing is marked); MySQL's own
+    codefit does not derive, and a name that matches a recorded constraint only
+    in another case; a `DROP INDEX` that names its table and does not resolve; a
+    `DROP INDEX` that names no table and does not resolve, which marks every
+    table holding an index whose recorded name matches only in another case and
+    every table holding an index without a recorded name (when none holds
+    either, the model cannot be wrong about it and nothing is marked: the
+    statement is only declared); a `DROP INDEX` of a name two tables hold, which
+    removes neither index and marks both tables; MySQL's own
     `ALTER TABLE … DROP PRIMARY KEY`, `DROP FOREIGN KEY <name>`,
     `DROP INDEX <name>` and `DROP KEY <name>`, which are always marked (not
     resolved by name); a `CASCADE` drop of a primary key or unique, which also
@@ -2287,7 +2298,9 @@ exists to prevent — so they get their own answer
     renamed table under its old name), which marks the table it affects.
   - **Renames** keep the names sound: `ALTER INDEX … RENAME TO`,
     `ALTER TABLE … RENAME CONSTRAINT` and MySQL's `RENAME INDEX|KEY` carry the
-    recorded name along; T-SQL's `sp_rename` forgets every recorded name, so a
+    recorded name along, and a candidate whose name matches only in another
+    case makes the rename ambiguous and forgets the candidates' names; T-SQL's
+    `sp_rename` forgets every recorded name, so a
     later drop by name marks instead of guessing.
   - **Declared, nothing marked:** a `DROP INDEX` naming a table the model does not
     hold, or naming no table when no table could hold the index, is listed among
@@ -2304,7 +2317,12 @@ exists to prevent — so they get their own answer
     never said of it. A migration file made only of resolved drops is declared as
     such in the note, never as data or permissions.
   - **Not handled:** what `DROP COLUMN` does to the indexes, keys and foreign keys
-    that contain the column, and identifier case (a later task); deriving
+    that contain the column, and folding identifier case (a later task; until
+    then a case-only match marks); paradigm detection, the schema gate and the
+    3NF suppression still read a drop-marked table's foreign keys, so a foreign
+    key the database no longer has can still give a role to another, proven
+    table (as before this change, which never removed the foreign key at all);
+    deriving
     PostgreSQL, MySQL or T-SQL auto-generated names; resolving MySQL's
     `ALTER TABLE` drop forms by name; treating an `IF EXISTS` drop of an unknown
     name as harmless when the table holds an unnamed constraint; a named
@@ -2314,10 +2332,12 @@ exists to prevent — so they get their own answer
     marks the table; a `CASCADE` drop marks the referencing tables rather than
     removing their foreign keys; `DROP TABLE … CASCADE` does not remove the
     foreign keys that referenced the dropped table.
-  - **Measured:** on the up parts of four real PostgreSQL migration sets (111
-    tables), resolving by name leaves 7 tables marked — all in the one project
-    that drops constraint names no migration creates — where marking the table on
-    every such `DROP` would have left 20.
+  - **Measured,** before the case rule above was added: on the up parts of four
+    real PostgreSQL migration sets (111 tables), resolving by name leaves 7
+    tables marked — all in the one project that drops constraint names no
+    migration creates — where marking the table on every such `DROP` would have
+    left 20; a drop naming an object in another case than it was created with
+    marks more.
 
 ## Dependency CVEs (OSV.dev)
 

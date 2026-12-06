@@ -320,9 +320,25 @@ func (b *builder) isIndexOrConstraintDrop(rest string) bool {
 		return next != "" && nextUp != "CASCADE" && nextUp != "RESTRICT"
 	case "COLUMN":
 		return false
+	case "PERIOD":
+		// T-SQL's third DROP alternative, PERIOD FOR SYSTEM_TIME, removes a
+		// system-time period: no index, no constraint. A bare `DROP period`
+		// with nothing after it is still a constraint of that name.
+		if nextUp == "FOR" {
+			return false
+		}
 	}
 	// T-SQL: `DROP <name>` with no COLUMN keyword names a CONSTRAINT.
 	return b.dialect.BareAlterDropIsConstraint && kw != ""
+}
+
+// isPeriodForSystemTime reports whether an ALTER TABLE part (after its DROP
+// verb, if any) is T-SQL's `PERIOD FOR SYSTEM_TIME` — an item of a DROP list
+// that names no index and no constraint.
+func isPeriodForSystemTime(part string) bool {
+	toks := identTokens(strings.TrimRight(strings.TrimSpace(part), ";"))
+	return len(toks) == 3 && strings.EqualFold(toks[0], "PERIOD") &&
+		strings.EqualFold(toks[1], "FOR") && strings.EqualFold(toks[2], "SYSTEM_TIME")
 }
 
 // applyAlterDrop reduces one ALTER TABLE `DROP …` action already known to name
@@ -406,6 +422,41 @@ func (b *builder) constraintsNamed(t *db.Table, n *tableNames, name string) []co
 	return out
 }
 
+// constraintsNamedIgnoringCase returns the recorded constraints of t whose name
+// matches name only when case is ignored — never one constraintsNamed returns.
+// Identifier case is not folded (normalizeName keeps it), so such a name may be
+// the very constraint the statement names: PostgreSQL folds an unquoted FK_T_P
+// to fk_t_p, and MySQL and SQL Server usually compare names without case. A
+// caller only ever marks on one of these, never removes (ADR 0094).
+func (b *builder) constraintsNamedIgnoringCase(t *db.Table, n *tableNames, name string) []constraintRef {
+	if name == "" {
+		return nil
+	}
+	caseOnly := func(recorded string) bool {
+		return recorded != "" && recorded != name && strings.EqualFold(recorded, name)
+	}
+	var out []constraintRef
+	if caseOnly(n.pk) && len(t.PrimaryKey) > 0 {
+		out = append(out, constraintRef{kind: 'p'})
+	}
+	for i, r := range n.indexes {
+		if caseOnly(r.name) && (r.origin == originConstraint || (b.dialect.UniqueIndexIsConstraint && t.Indexes[i].Unique)) {
+			out = append(out, constraintRef{kind: 'i', index: i})
+		}
+	}
+	for i, fk := range n.fks {
+		if caseOnly(fk) {
+			out = append(out, constraintRef{kind: 'f', index: i})
+		}
+	}
+	for i, o := range n.others {
+		if caseOnly(o) {
+			out = append(out, constraintRef{kind: 'o', index: i})
+		}
+	}
+	return out
+}
+
 // unnamedConstraintCouldBe reports whether t holds a constraint written WITHOUT
 // a name — so the database generated one codefit does not derive — that a DROP
 // CONSTRAINT of name could be naming. Only objects the model carries count: an
@@ -463,9 +514,11 @@ func (b *builder) dropConstraint(t *db.Table, rest, act string, pos db.Pos) part
 			b.markReferencing(t, act, pos)
 		}
 		return partDropResolved
-	case len(refs) == 0 && ifExists && name != "" && !b.unnamedConstraintCouldBe(t, n, name):
-		// Provably refers to nothing: no recorded constraint has the name and
-		// nothing unnamed the model carries could have it.
+	case len(refs) == 0 && ifExists && name != "" && !b.unnamedConstraintCouldBe(t, n, name) &&
+		len(b.constraintsNamedIgnoringCase(t, n, name)) == 0:
+		// Provably refers to nothing: no recorded constraint has the name, not
+		// even in another case, and nothing unnamed the model carries could
+		// have it.
 		return partDropResolved
 	}
 	t.MarkUnproven(db.ReasonUnresolvedDrop, act, pos)
@@ -633,6 +686,17 @@ func (b *builder) dropOneIndex(name, tableName string, cascade bool, text string
 	}
 	var marked []*db.Table
 	switch {
+	case len(hits) == 0 && tableName == "" && len(b.tablesHoldingIndexNamedIgnoringCase(scope, name)) > 0:
+		// No exact name, but an index recorded in another case may be the one
+		// meant (identifier case is not folded): its tables are marked, along
+		// with every table holding an index without a recorded name. Never
+		// removed on a case-insensitive match.
+		marked = b.tablesHoldingIndexNamedIgnoringCase(scope, name)
+		for _, t := range scope {
+			if b.holdsUnnamedDroppableIndex(t) && !containsTable(marked, t) {
+				marked = append(marked, t)
+			}
+		}
 	case len(hits) > 1:
 		// Two tables hold an index of this name (schema qualifiers collapse
 		// in the model): which one is meant cannot be told.
@@ -659,6 +723,31 @@ func (b *builder) dropOneIndex(name, tableName string, cascade bool, text string
 		t.MarkUnproven(db.ReasonUnresolvedDrop, text, pos)
 		if cascade {
 			b.markReferencing(t, text, pos)
+		}
+	}
+	return false
+}
+
+// tablesHoldingIndexNamedIgnoringCase returns, in order, the tables of scope
+// holding a droppable index whose recorded name matches name only when case is
+// ignored.
+func (b *builder) tablesHoldingIndexNamedIgnoringCase(scope []*db.Table, name string) []*db.Table {
+	var out []*db.Table
+	for _, t := range scope {
+		for _, r := range b.namesOf(t).indexes {
+			if name != "" && r.name != "" && r.name != name && strings.EqualFold(r.name, name) && b.droppableAsIndex(r) {
+				out = append(out, t)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func containsTable(ts []*db.Table, t *db.Table) bool {
+	for _, x := range ts {
+		if x == t {
+			return true
 		}
 	}
 	return false
@@ -716,23 +805,28 @@ func (b *builder) applyAlterIndexRename(st stmt) {
 		nm *tableNames
 	}
 	var hits []hit
+	caseOnly := false
 	for _, tn := range b.order {
 		t := b.tables[tn]
 		if t == nil {
 			continue
 		}
 		n := b.namesOf(t)
-		if n.pk == from && len(t.PrimaryKey) > 0 {
+		if n.pk != "" && strings.EqualFold(n.pk, from) && len(t.PrimaryKey) > 0 {
 			hits = append(hits, hit{t, -1, n})
+			caseOnly = caseOnly || n.pk != from
 		}
 		for i, r := range n.indexes {
-			if r.name == from {
+			if r.name != "" && strings.EqualFold(r.name, from) {
 				hits = append(hits, hit{t, i, n})
+				caseOnly = caseOnly || r.name != from
 			}
 		}
 	}
+	// A name recorded only in another case may be the one renamed (identifier
+	// case is not folded), so such a candidate makes the rename ambiguous.
 	newName := to
-	if len(hits) > 1 {
+	if len(hits) > 1 || caseOnly {
 		newName = ""
 	}
 	for _, h := range hits {
@@ -776,6 +870,19 @@ func (b *builder) applyAlterRename(t *db.Table, act string) {
 			for i, r := range n.indexes {
 				if r.name == from {
 					refs = append(refs, constraintRef{kind: 'i', index: i})
+				}
+			}
+		}
+		// A name recorded only in another case may be the one renamed: it
+		// joins the candidates and makes the rename ambiguous.
+		if kw == "CONSTRAINT" {
+			if fold := b.constraintsNamedIgnoringCase(t, n, from); len(fold) > 0 {
+				refs, to = append(refs, fold...), ""
+			}
+		} else {
+			for i, r := range n.indexes {
+				if r.name != "" && r.name != from && strings.EqualFold(r.name, from) {
+					refs, to = append(refs, constraintRef{kind: 'i', index: i}), ""
 				}
 			}
 		}

@@ -26,8 +26,10 @@ All notable changes to codefit are documented here. The format is based on
   the name every index and constraint is declared with and, when a `DROP` names exactly
   one recorded object of the state just before it, removes exactly that object. When the
   name does not resolve — an auto-generated name codefit does not derive, a name no
-  migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`
-  — the table is marked structure-not-proven under a new reason, and on such a table the
+  migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`,
+  a name that matches a recorded one only in another case (never removed: identifier case
+  is not folded yet) — the table it can affect is marked structure-not-proven under a new
+  reason (a `DROP INDEX` that no table could hold is only declared), and on such a table the
   rules that read indexes, keys or foreign keys as present (DB-011a, DB-011b, DB-051, and
   the code×schema cross DB-010/DB-013 in `codefit-scan-all`) abstain alongside the ones
   that already abstained on any unproven table. The note of `codefit-scan-db` and of

@@ -220,9 +220,11 @@ Concretely, on `main` — so you know exactly what to expect without reading
   when codefit recorded that name while reading (`CREATE INDEX <name>`,
   `CONSTRAINT <name> …`). When the name does not resolve — an auto-generated name such as
   `<table>_<column>_fkey`, a name no migration created, MySQL's
-  `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY` — the table is marked
+  `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`, a name that matches a
+  recorded one only in another case — the table it can affect is marked
   structure-not-proven: the rules that read its indexes, keys and foreign keys stay silent
-  on it and the scan note names the table and the reason. The forms, verdicts and limits
+  on it and the scan note names the table and the reason. A `DROP INDEX` that no table
+  could hold is only declared in the note. The forms, verdicts and limits
   are under `db.sqlddl-drop-index-and-constraint` in [COVERAGE.md](../../COVERAGE.md).
 
   codefit audits the schema's **structural quality** (keys, indexes, column shape, and

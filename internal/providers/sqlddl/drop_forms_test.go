@@ -142,8 +142,9 @@ type dropForm struct {
 // action that adds to the model, so the census traces that statement by
 // position rather than accounting it.
 var contributingForms = map[string]bool{
-	"pg DROP CONSTRAINT then re-ADD in one ALTER":  true,
-	"tsql DROP CONSTRAINT then COLUMN in one list": true,
+	"pg DROP CONSTRAINT then re-ADD in one ALTER":           true,
+	"tsql DROP CONSTRAINT then COLUMN in one list":          true,
+	"tsql DROP CONSTRAINT list with PERIOD FOR SYSTEM_TIME": true,
 }
 
 func dropForms() []dropForm {
@@ -174,6 +175,21 @@ func dropForms() []dropForm {
 			map[string]string{"a": pgBaseA, "p": "cols=id pk=id idx= fk= proven"}},
 		{"pg DROP INDEX unknown, a table holds an unnamed index", pg, pgBase + "CREATE INDEX ON a (x, y);\nDROP INDEX a_x_y_idx;\n", verdictMarks,
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|x,y|y fk=p_id>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+		{"pg DROP INDEX of a name two tables hold", pg,
+			"CREATE TABLE s1.a (id INT PRIMARY KEY, x INT);\nCREATE TABLE s2.b (id INT PRIMARY KEY, x INT);\n" +
+				"CREATE INDEX ix_dup ON s1.a (x);\nCREATE INDEX ix_dup ON s2.b (x);\nDROP INDEX s1.ix_dup;\n", verdictMarks,
+			// Schema qualifiers collapse in the model: which index is meant
+			// cannot be told, so neither is removed and both tables are marked.
+			map[string]string{"a": "cols=id,x pk=id idx=x fk= drop", "b": "cols=id,x pk=id idx=x fk= drop"}},
+		{"pg DROP INDEX of a name recorded only in another case", pg, pgBase + "CREATE INDEX A_X_IX ON a (x);\nDROP INDEX a_x_ix;\n", verdictMarks,
+			// A case-only match may be the same index (an unquoted name is
+			// folded): never removed, never declared as naming nothing.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|x|y fk=p_id>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+		{"pg ALTER INDEX RENAME of a name recorded only in another case, then DROP INDEX new name", pg,
+			pgBase + "CREATE INDEX A_X_IX ON a (x);\nALTER INDEX a_x_ix RENAME TO a_x_ix2;\nDROP INDEX a_x_ix2;\n", verdictMarks,
+			// The rename may have renamed A_X_IX, so its name is forgotten and
+			// the later drop marks the table holding it.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|x|y fk=p_id>p.id drop"}},
 		{"pg DROP INDEX of a UNIQUE constraint's name", pg, pgBase + "DROP INDEX a_x_uq;\n", verdictDeclared,
 			// PostgreSQL refuses to drop a constraint's index with DROP INDEX;
 			// the name is not an index name codefit recorded.
@@ -208,6 +224,14 @@ func dropForms() []dropForm {
 			"CREATE TABLE p (id INT CONSTRAINT p_pk PRIMARY KEY);\nCREATE TABLE c (id INT CONSTRAINT c_pk PRIMARY KEY, p_id INT REFERENCES p (id));\n" +
 				"ALTER TABLE c DROP CONSTRAINT IF EXISTS c_p_id_fkey;\n", verdictMarks,
 			map[string]string{"c": "cols=id,p_id pk=id idx= fk=p_id>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+		{"pg DROP CONSTRAINT IF EXISTS of a name recorded only in another case", pg,
+			"CREATE TABLE p (id INT CONSTRAINT p_pk PRIMARY KEY);\nCREATE TABLE c (id INT CONSTRAINT c_pk PRIMARY KEY, p_id INT, CONSTRAINT FK_C_P FOREIGN KEY (p_id) REFERENCES p (id));\n" +
+				"ALTER TABLE c DROP CONSTRAINT IF EXISTS fk_c_p;\n", verdictMarks,
+			map[string]string{"c": "cols=id,p_id pk=id idx= fk=p_id>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+		{"pg RENAME CONSTRAINT of a name recorded only in another case, then DROP CONSTRAINT new name", pg,
+			"CREATE TABLE p (id INT CONSTRAINT p_pk PRIMARY KEY);\nCREATE TABLE c (id INT CONSTRAINT c_pk PRIMARY KEY, p_id INT, CONSTRAINT FK_C_P FOREIGN KEY (p_id) REFERENCES p (id));\n" +
+				"ALTER TABLE c RENAME CONSTRAINT fk_c_p TO fk_c_p2;\nALTER TABLE c DROP CONSTRAINT IF EXISTS fk_c_p2;\n", verdictMarks,
+			map[string]string{"c": "cols=id,p_id pk=id idx= fk=p_id>p.id drop"}},
 		{"pg DROP CONSTRAINT IF EXISTS of a CREATE UNIQUE INDEX name, then DROP INDEX IF EXISTS", pg,
 			"CREATE TABLE u (id INT, code TEXT, PRIMARY KEY (id));\nCREATE UNIQUE INDEX u_code_uq ON u (code);\n" +
 				"ALTER TABLE u DROP CONSTRAINT IF EXISTS u_code_uq;\n", verdictNoEffect,
@@ -298,6 +322,8 @@ func dropForms() []dropForm {
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=y fk=p_id>p.id proven"}},
 		{"mysql ALTER TABLE DROP CONSTRAINT foreign key", my, myBase + "ALTER TABLE a DROP CONSTRAINT a_p_fk;\n", verdictRemoves,
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk= proven"}},
+		{"mysql ALTER TABLE DROP CONSTRAINT of a name recorded only in another case", my, myBase + "ALTER TABLE a DROP CONSTRAINT A_P_FK;\n", verdictMarks,
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
 		{"mysql ALTER TABLE DROP bare column", my, myBase + "ALTER TABLE a DROP x;\n", verdictUnchanged,
 			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven"}},
 		{"mysql RENAME INDEX, then DROP INDEX new name", my, myBase + "ALTER TABLE a RENAME INDEX a_y_ix TO a_y_ix2;\nDROP INDEX a_y_ix2 ON a;\n", verdictRemoves,
@@ -339,6 +365,16 @@ func dropForms() []dropForm {
 			// Not handled before ADR 0094 either: the ADD … DEFAULT … FOR form is
 			// not reduced (it marks the table unreduced on main), so its name is
 			// never recorded and the drop of it cannot resolve.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
+		{"tsql DROP PERIOD FOR SYSTEM_TIME", ts, tsBase + "ALTER TABLE a DROP PERIOD FOR SYSTEM_TIME;\n", verdictUnchanged,
+			// The third alternative of T-SQL's DROP: it removes a system-time
+			// period, no index and no constraint. Reduced as before ADR 0094.
+			map[string]string{"a": tsBaseA}},
+		{"tsql DROP CONSTRAINT list with PERIOD FOR SYSTEM_TIME", ts, tsBase + "ALTER TABLE a DROP CONSTRAINT a_x_uq, PERIOD FOR SYSTEM_TIME, a_p_fk;\n", verdictRemoves,
+			// The PERIOD item is reduced like the statement above; the bare
+			// names around it are constraints and resolve.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=y fk= proven"}},
+		{"tsql DROP CONSTRAINT IF EXISTS of a name recorded only in another case", ts, tsBase + "ALTER TABLE a DROP CONSTRAINT IF EXISTS A_P_FK;\n", verdictMarks,
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
 		{"tsql DROP COLUMN", ts, tsBase + "ALTER TABLE a DROP COLUMN x;\n", verdictUnchanged,
 			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven"}},

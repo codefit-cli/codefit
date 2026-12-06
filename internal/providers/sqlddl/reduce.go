@@ -1878,10 +1878,16 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 			}
 		case inDropConstraintList && isDropConstraintListContinuation(act):
 			outcome = b.dropConstraint(t, act, act, pos)
+		case inDropConstraintList && isPeriodForSystemTime(act):
+			// T-SQL's PERIOD FOR SYSTEM_TIME item of the same DROP list: reduced
+			// exactly as a DROP PERIOD FOR SYSTEM_TIME of its own, and the list
+			// goes on.
+			outcome = b.applyAlterAction(t, "DROP "+act, pos)
 		default:
 			inAddList = false
+			dropped := afterLeadingKeyword(act)
 			inDropConstraintList = b.dialect.BareAlterDropIsConstraint && leadingKeyword(act) == "DROP" &&
-				leadingKeyword(afterLeadingKeyword(act)) != "COLUMN" && b.isIndexOrConstraintDrop(afterLeadingKeyword(act))
+				leadingKeyword(dropped) != "COLUMN" && (b.isIndexOrConstraintDrop(dropped) || isPeriodForSystemTime(dropped))
 			outcome = b.applyAlterAction(t, act, pos)
 		}
 		allSatisfied = allSatisfied && outcome != partChanges
