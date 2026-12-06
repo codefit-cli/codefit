@@ -165,8 +165,9 @@ see is declared in [COVERAGE.md](COVERAGE.md): a helper's own body that stops
 checking, one recognized guard swapped for another, and authorization in
 app-level middleware or global guards. Three tiers, guarded by certainty:
 
-- a **question** goes quiet by itself after the first sighting — and comes back
-  once if its gap opens later;
+- a **question** goes quiet by itself once a scan's response has named it — one
+  the response budget withheld comes back on the next scan — and comes back if
+  its gap opens later;
 - an **affirmation** never does — it shows on every scan until a *human* accepts
   it, with a written reason, committed next to the code;
 - an **agent's verdict** is recorded, always marked as the agent's, and silences

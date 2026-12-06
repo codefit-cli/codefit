@@ -9,8 +9,10 @@
 //     silences it. accept marks it acknowledged (a false positive / accepted debt).
 //     Silenced until its GATE opens under the same fingerprint (ADR 0091): each
 //     surface item records whether it had a gap when last observed, and one that
-//     goes from no gap to a gap is reopened — shown once, its acknowledgement
-//     dropped — because the fingerprint's content anchor does not see the body.
+//     goes from no gap to a gap is reopened — shown until a response names it,
+//     its acknowledgement then dropped — because the fingerprint's content
+//     anchor does not see the body. scan-all records an item as seen only when
+//     its response named it (ADR 0092, DiffResult.NextNaming).
 //   - DETERMINISTIC (an affirmation, confidence 1.0) is NEVER known automatically:
 //     it is shown on every scan until a human accepts it explicitly with a reason.
 //     Silencing an affirmation is graver than silencing a question, so it needs the
@@ -268,7 +270,17 @@ type DiffResult struct {
 	Reopened map[string]Reopening // fp → why, for every item whose state is StateReopened
 	Gone     []Item               // baseline items no longer observed (prune candidates)
 	Counts   Counts
-	Next     *Baseline // the baseline to persist
+	// Next is the baseline to persist when the response names every shown item;
+	// NextNaming derives the one to persist when it named only some of them.
+	Next *Baseline
+
+	// changedFrom maps a changed item's fingerprint to the gone item Diff paired
+	// it with, and reopenedFrom a reopened item's fingerprint to its previous
+	// stored item — both verbatim. Unexported on purpose: they are what
+	// NextNaming restores for a shown item the response did not name, so only a
+	// value Diff produced can carry them, never one assembled by hand.
+	changedFrom  map[string]Item
+	reopenedFrom map[string]Item
 }
 
 // Load reads the baseline at path. A missing file is NOT an error: it returns an
@@ -377,7 +389,11 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 	// forward any unrecognized top-level field (D6-B) — Next is built FROM SCRATCH
 	// here, so without this explicit carry the catch-all in Load/Save alone is not
 	// enough: a Load->Diff->Save round trip would still lose it.
-	res := DiffResult{State: map[string]State{}, Shown: map[string]bool{}, Reopened: map[string]Reopening{}, Next: &Baseline{Version: "1", AuthzHelpers: prev.AuthzHelpers, unknown: prev.unknown}}
+	res := DiffResult{
+		State: map[string]State{}, Shown: map[string]bool{}, Reopened: map[string]Reopening{},
+		Next:        &Baseline{Version: "1", AuthzHelpers: prev.AuthzHelpers, unknown: prev.unknown},
+		changedFrom: map[string]Item{}, reopenedFrom: map[string]Item{},
+	}
 
 	// Partition the previous items: out-of-scope items (their sensor did not run)
 	// are carried forward verbatim and take no part in the delta. In-scope items
@@ -430,6 +446,7 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 				res.State[o.FP] = StateReopened
 				res.Shown[o.FP] = true
 				res.Reopened[o.FP] = r
+				res.reopenedFrom[o.FP] = prevItem
 				res.Counts.Reopened++
 				if r.Cause == CauseUnrecorded {
 					res.Counts.ReopenedUnrecorded++
@@ -466,6 +483,7 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 			old := pool[0]
 			goneByLoc[loc] = pool[1:]
 			replaced[old.FP] = true
+			res.changedFrom[o.FP] = old
 			res.State[o.FP] = StateChanged
 			res.Counts.Changed++
 		} else {
@@ -491,11 +509,69 @@ func Diff(prev *Baseline, observed []Observed, scanned map[string]bool, files sc
 	return res
 }
 
+// NextNaming is the baseline to persist when the response that carried this
+// diff NAMED only the shown items in named (S11, ADR 0092). Next records every
+// observed item as seen; that is right only when the reader received every
+// shown item. A response budget that withholds an endpoint withholds its items
+// too, and recording them would make the next scan return them as known — a
+// reader who never saw them would never see them.
+//
+// So a SHOWN item that named does not hold keeps its previous stored state:
+//
+//   - new      → not added; the next scan returns it as new again.
+//   - changed  → the old item it was paired with is kept verbatim, in the place
+//     the new one would have taken, and the new one is not added; the next
+//     scan pairs them again and shows it as changed.
+//   - reopened → its previous item is kept verbatim, gate record and
+//     acknowledgement untouched; the next scan reopens it again, same cause.
+//
+// Everything else persists exactly as Diff wrote it: items that are never
+// shown (known, acknowledged, a strengthened refresh, an unrecorded item with
+// no gap stamped silently), a shown known affirmation (shown on every scan
+// until accepted, so recording it hides nothing), gone items, and the items of
+// a pass that did not look at them. With every shown item named the result is
+// Next, item for item and in the same order.
+//
+// named is decided by the caller, which knows what the response rendered; this
+// function decides only what that means for the stored file. It never mutates
+// Next, which the response's own blocks are computed from.
+func (d DiffResult) NextNaming(named map[string]bool) *Baseline {
+	if d.Next == nil {
+		return nil
+	}
+	out := &Baseline{Version: d.Next.Version, AuthzHelpers: d.Next.AuthzHelpers, unknown: d.Next.unknown}
+	out.Items = make([]Item, 0, len(d.Next.Items))
+	for _, it := range d.Next.Items {
+		if named[it.FP] {
+			out.Items = append(out.Items, it)
+			continue
+		}
+		// Only the three shown states differ from Next; Diff shows every item in
+		// them, so an item in any other state persists as written whatever named.
+		switch d.State[it.FP] {
+		case StateNew:
+			// not recorded
+		case StateChanged:
+			if old, ok := d.changedFrom[it.FP]; ok {
+				out.Items = append(out.Items, old)
+			}
+		case StateReopened:
+			if old, ok := d.reopenedFrom[it.FP]; ok {
+				out.Items = append(out.Items, old)
+			}
+		default:
+			out.Items = append(out.Items, it)
+		}
+	}
+	return out
+}
+
 // refresh keeps the previous item's identity and ack, updating the human-readable
 // display fields from the current observation — and the gate record (ADR 0091):
 // whatever the delta, the record always ends the pass saying what THIS pass saw,
-// which is what makes a reopening shown once (point 5) and a strengthening
-// silent (point 7). An observation without a gate leaves the previous record
+// which is what makes a reopening shown once (point 5) — once per response
+// that names it: NextNaming keeps the previous item when the response did not
+// (ADR 0092) — and a strengthening silent (point 7). An observation without a gate leaves the previous record
 // alone: a pass that measured no gate has nothing to say about it.
 func refresh(prev Item, o Observed) Item {
 	prev.Category = o.Category
@@ -516,9 +592,9 @@ func refresh(prev Item, o Observed) Item {
 //
 //   - recorded no gap, a gap now      → CauseWeakened (point 2; the caller drops
 //     the acknowledgement, point 6).
-//   - no record at all, a gap now     → CauseUnrecorded (point 4): shown once,
-//     with a reason that does not claim a weakening — there is nothing to
-//     compare against.
+//   - no record at all, a gap now     → CauseUnrecorded (point 4): shown until
+//     a response names it, with a reason that does not claim a weakening —
+//     there is nothing to compare against.
 //   - anything else (unchanged, stronger, no gap and no record, or no gate
 //     observed) → not reopened; refresh records what was seen (points 4 and 7).
 func reopening(prev Item, o Observed) (Reopening, bool) {
@@ -527,8 +603,9 @@ func reopening(prev Item, o Observed) (Reopening, bool) {
 	}
 	acked := prev.Ack != nil
 	if prev.Gate == nil {
-		reason := "recorded before codefit stored a gap state for it, so codefit cannot tell whether it changed; " +
-			"it has a gap now, so it is shown once and is known again on the next scan"
+		reason := "carries no gap record — it was recorded before codefit stored one, or an acknowledgement reset it — " +
+			"so codefit cannot tell whether it changed; it has a gap now, so it is shown until a scan-all response " +
+			"names its endpoint, and is known after that"
 		if acked {
 			reason += "; its acknowledgement is kept"
 		}
@@ -538,9 +615,9 @@ func reopening(prev Item, o Observed) (Reopening, bool) {
 		return Reopening{}, false // it had a gap when it became known: nothing weakened
 	}
 	reason := "had no gap when last recorded and has one now (" + factChanges(prev.Gate.Facts, o.Gate.Facts) +
-		"); it is shown once and is known again on the next scan"
+		"); it is shown until a scan-all response names its endpoint, and is known after that"
 	if acked {
-		reason += "; its acknowledgement was dropped, as a code change to it would have"
+		reason += "; its acknowledgement is dropped when a response names it, as it is for a code change to it"
 	}
 	return Reopening{Cause: CauseWeakened, Reason: reason}, true
 }
@@ -598,7 +675,20 @@ func (b *Baseline) Accept(fps []string, reason, at string) (accepted []string, e
 		}
 	}
 	for _, fp := range fps {
-		b.Items[idx[fp]].Ack = &Ack{Reason: reason, At: at, By: "human"}
+		it := &b.Items[idx[fp]]
+		it.Ack = &Ack{Reason: reason, At: at, By: "human"}
+		// S11 point 4 (ADR 0092): a stored "no gap" is reset to unrecorded. The
+		// human may be accepting an item whose weakening no response ever named —
+		// scan-all keeps a reopened item's previous record when the budget
+		// withholds its endpoint — and against a recorded "no gap" the next scan
+		// would reopen it as weakened and drop the acknowledgement just given.
+		// Unrecorded, it is shown as unrecorded if it has a gap — until a scan-all
+		// response names its endpoint — keeping the acknowledgement, or stamped
+		// silently if it has none. A record that says "gap", or no record, has
+		// nothing to reopen against and is left alone.
+		if it.Gate != nil && !it.Gate.Gap {
+			it.Gate = nil
+		}
 		accepted = append(accepted, fp)
 	}
 	return accepted, nil

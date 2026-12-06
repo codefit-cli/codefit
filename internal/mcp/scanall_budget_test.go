@@ -512,9 +512,23 @@ func TestScanAllBudget_WithholdingIsDeclaredNeverSilent(t *testing.T) {
 	// in the impossible-budget case, 5077 bytes with its WARNING note), so the
 	// budget moves to 4900, inside the [4812, 5808] window: it renders 1 of 8
 	// endpoints at 4812 bytes.
+	//
+	// Re-measured 2026-12-05 (scan-all records only what it named, S11 of
+	// false-all-clears), same method, against main@468d7b3:
+	//
+	//	                       main@468d7b3   this change    delta
+	//	floor (1 endpoint)            4849           4977     +128
+	//	full response (8)             5843           5843       +0
+	//
+	// The +128 is the budget note's new sentence — withheld endpoints are not
+	// recorded in the baseline and come back on the next scan — present only when
+	// something is withheld, so the full response does not move. At 4900 the
+	// floor no longer fits (5242 bytes with its WARNING note), so the budget moves
+	// to 5000, inside the [4977, 5843] window: it renders 1 of 8 endpoints at
+	// 4977 bytes.
 	// The guards immediately below fail loudly if this number ever stops
 	// producing partial withholding.
-	const tightBudget = 4900
+	const tightBudget = 5000
 	tight := runBudgeted(t, root, tightBudget)
 	rendered := len(tight.Actionable.Endpoints) + len(tight.ResolvedClean.Endpoints) + len(tight.FrontierPending.Endpoints)
 	if rendered == total {

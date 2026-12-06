@@ -15,6 +15,26 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **`codefit-scan-all` records an item as seen only when its response named it.** The next
+  baseline was computed before the response budget decided which endpoints the response
+  names, and saved whole whenever the response was not still over budget. Every item on an
+  endpoint the budget withheld was therefore recorded as seen, and the next scan returned it
+  as `known` — hidden from a reader who never received it. A new item on a withheld endpoint
+  is now not recorded, a changed one keeps its old stored item, and a reopened one keeps its
+  previous item (gap record and acknowledgement included); each comes back on the next scan,
+  so repeated full scans name the ranking batch by batch. The `.codefit-baseline` format, its
+  `version`, the response keys and the `baseline.*` counts are unchanged, and with nothing
+  withheld the stored file is byte-identical to before. Accepting an item whose stored record
+  says "no gap" now resets the record, so a weakening no response named does not cost the
+  acknowledgement: the item is shown as `unrecorded`, until a response names its endpoint,
+  and keeps it. The budget note says
+  withheld endpoints are not recorded; the delta note and the reopen reasons no longer
+  promise that every reopened item is known on the next scan, and the count of dropped
+  acknowledgements counts only items the response named. Declared in `COVERAGE.md`
+  (`ts.baseline-reopen-limits`): a response with room for no endpoint the budget may withhold
+  makes no progress when repeated — narrow with `changed_files` — and accepting a new item no
+  response named fails with "not in the baseline".
+  ([ADR 0092](docs/decisions/0092-scan-all-records-only-what-its-response-named.md))
 - **`codefit-scan-all` no longer hides a known surface item whose gap opened.** scan-all hid
   known surface by fingerprint alone, and the fingerprint is the category, the file and the
   handler's (or call's) first line. So an endpoint whose guard went away after it became known
@@ -22,11 +42,15 @@ All notable changes to codefit are documented here. The format is based on
   first line, a guard result no longer used, a `select` removed — was in no bucket on the next
   scan. Each baseline item now also records whether it had a gap when last observed and the
   structural facts behind it (an optional `gate` field; the fingerprint and the file's
-  `version` are unchanged). An item that goes from no gap to a gap is shown once with baseline
-  state `reopened`, `cause: "weakened"` and a reason naming the facts that changed, and an
-  acceptance on it is dropped; an item that gets stronger stays hidden. An entry written before
-  this change has no record: it is shown once with `cause: "unrecorded"` only if it has a gap
-  now, so the first scan after upgrading shows those once. New counts `baseline.reopened` and
+  `version` are unchanged). An item that goes from no gap to a gap is shown with baseline state
+  `reopened`, `cause: "weakened"` and a reason naming the facts that changed until a scan-all
+  response names its endpoint (one the response budget withheld is shown again), and an
+  acceptance on it is dropped when a response names it; an item that gets stronger stays
+  hidden. Accepting an item resets its "no gap" record, so an item accepted and then weakened
+  with no scan-all naming it in between comes back as `cause: "unrecorded"` and keeps its
+  acceptance. An entry written before this change has no record: it is shown with
+  `cause: "unrecorded"` only if it has a gap now, until a response names its endpoint, so the
+  first scans after upgrading show those. New counts `baseline.reopened` and
   `baseline.reopened_unrecorded` (always present); each reopened item is named on its endpoint
   in `reopened[]`. Not caught, and declared in `COVERAGE.md` (`ts.baseline-reopen-limits`): a
   registered helper's own body that stops checking, one recognized guard swapped for another,

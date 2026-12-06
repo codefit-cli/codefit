@@ -270,9 +270,10 @@ func stripGateRecords(t *testing.T, root string) {
 }
 
 // S10 rule 4 (and the fail-safe of an older binary): a baseline whose items
-// carry no record shows a gap-now item ONCE, with a reason that does not claim
-// it weakened, and stamps a no-gap item silently. Rule 5 follows: the scan
-// after that hides both again.
+// carry no record shows a gap-now item ONCE — every response here names every
+// endpoint (ADR 0092) — with a reason that does not claim it weakened, and
+// stamps a no-gap item silently. Rule 5 follows: the scan after that hides both
+// again.
 func TestScanAll_UnrecordedEntriesAreShownOnlyWithAGapNow(t *testing.T) {
 	const open = "app/open/route.ts"
 	root := reopenProject(t)
@@ -315,8 +316,9 @@ export async function POST(req: Request) {
 	mustBeHidden(t, again, helperGuardedFile, "the scan after the unrecorded showing")
 }
 
-// S10 rule 5: a reopened item is shown once; the next scan hides it again and
-// counts it known.
+// S10 rule 5: a reopened item is shown until a response names its endpoint —
+// here the first one does — and the next scan hides it again and counts it
+// known.
 func TestScanAll_ReopenedEndpointIsKnownAgainOnTheNextScan(t *testing.T) {
 	root := reopenProject(t)
 	mustWrite(t, root, helperGuardedFile, helperGuardedRoute)
@@ -349,11 +351,17 @@ func TestScanAll_AcknowledgedEndpointThatWeakensLosesItsAcknowledgement(t *testi
 	if itemFor(t, root, helperGuardedFile, "authz").Ack == nil {
 		t.Fatal("fixture: accept did not acknowledge the item")
 	}
+	// S11 point 4 (ADR 0092): the accept reset the item's "no gap" record to
+	// unrecorded; a scan stamps it again, so the item enters the weakening with
+	// a recorded "no gap" AND the acknowledgement — the case point 6 is about.
+	// TestScanAll_AcceptThenWeakenWithNoScanBetweenKeepsTheAcknowledgement pins
+	// the case without that scan.
+	mustBeHidden(t, scanAllIn(t, root, "typescript"), helperGuardedFile, "the scan after the accept")
 
 	unregisterHelper(t, root, "requirePermission")
 	resp := scanAllIn(t, root, "typescript")
 	r := assertReopened(t, resp, helperGuardedFile, "authz", "weakened")
-	if !strings.Contains(r.Reason, "acknowledgement was dropped") {
+	if !strings.Contains(r.Reason, "acknowledgement is dropped when a response names it") {
 		t.Errorf("the reason must say the acknowledgement was dropped, got %q", r.Reason)
 	}
 	if ack := itemFor(t, root, helperGuardedFile, "authz").Ack; ack != nil {
@@ -658,6 +666,9 @@ func TestScanAll_ReopenNoteMentionsADroppedAcknowledgementOnlyWhenOneWas(t *test
 			if _, err := mcp.HandleBaselineAccept(mcp.BaselineAcceptRequest{Root: root, Fingerprints: []string{fp}, Reason: "guarded"}); err != nil {
 				t.Fatal(err)
 			}
+			// The accept reset the "no gap" record (S11 point 4); a scan stamps it
+			// again before the weakening.
+			scanAllIn(t, root, "typescript")
 		}
 		unregisterHelper(t, root, "requirePermission")
 		resp := scanAllIn(t, root, "typescript")
@@ -675,7 +686,34 @@ func TestScanAll_ReopenNoteMentionsADroppedAcknowledgementOnlyWhenOneWas(t *test
 		t.Errorf("the note must not name a bucket the reopened item may not be in: %q", plain)
 	}
 	acked := reopen(t, true)
-	if !strings.Contains(acked, "the acknowledgement on 1 of them was dropped") {
+	if !strings.Contains(acked, "the acknowledgement on 1 of the ones this response names was dropped") {
 		t.Errorf("a reopening that dropped an acknowledgement must say so in the note: %q", acked)
 	}
+}
+
+// S11 point 4 (ADR 0092), the consequence stated: an item accepted and then
+// weakened with NO scan in between — the accept reset its "no gap" record, so
+// there is nothing to measure a weakening against — is shown as unrecorded
+// until a scan-all response names its endpoint, and KEEPS the acknowledgement just given; the scan after hides it
+// as acknowledged. This is the protection for an item whose weakening no
+// response named (its endpoint withheld) and that a human accepted anyway.
+func TestScanAll_AcceptThenWeakenWithNoScanBetweenKeepsTheAcknowledgement(t *testing.T) {
+	root := reopenProject(t)
+	mustWrite(t, root, helperGuardedFile, helperGuardedRoute)
+	registerHelper(t, root, "requirePermission")
+	scanAllIn(t, root, "typescript")
+	fp := itemFor(t, root, helperGuardedFile, "authz").FP
+	if _, err := mcp.HandleBaselineAccept(mcp.BaselineAcceptRequest{Root: root, Fingerprints: []string{fp}, Reason: "admin-only, guarded"}); err != nil {
+		t.Fatal(err)
+	}
+	if g := itemFor(t, root, helperGuardedFile, "authz").Gate; g != nil {
+		t.Fatalf("accepting must reset a recorded no-gap to unrecorded, got %+v", g)
+	}
+
+	unregisterHelper(t, root, "requirePermission")
+	assertReopened(t, scanAllIn(t, root, "typescript"), helperGuardedFile, "authz", "unrecorded")
+	if itemFor(t, root, helperGuardedFile, "authz").Ack == nil {
+		t.Error("the acknowledgement just given must be kept")
+	}
+	mustBeHidden(t, scanAllIn(t, root, "typescript"), helperGuardedFile, "the scan after the unrecorded showing")
 }
