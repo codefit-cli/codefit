@@ -53,6 +53,13 @@ func (db013) Check(s *db.Schema, filters []query.QueryFilter) ([]findings.Findin
 		if !ok {
 			continue // abstain — inexact match (Complete==false floor)
 		}
+		if table.MayHoldDroppedStructure() {
+			// ABSTAIN (ADR 0094): an unresolved DROP may have removed an index,
+			// a unique or the primary key this table's model still carries, so
+			// "covered" could be stale. The table is marked not proven and the
+			// scan names it.
+			continue
+		}
 		// DB-013 owns MULTI-column filters only; a single real column is DB-010's
 		// (precedence, ADR 0031).
 		if len(cols) < 2 {

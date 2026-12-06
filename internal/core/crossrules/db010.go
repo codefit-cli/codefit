@@ -49,6 +49,13 @@ func (db010) Check(s *db.Schema, filters []query.QueryFilter) ([]findings.Findin
 		if !ok {
 			continue // abstain — inexact match, emit nothing (Complete==false floor)
 		}
+		if table.MayHoldDroppedStructure() {
+			// ABSTAIN (ADR 0094): an unresolved DROP may have removed an index,
+			// a unique or the primary key this table's model still carries, so
+			// "covered" could be stale. The table is marked not proven and the
+			// scan names it.
+			continue
+		}
 		// Precedence with DB-013 (ADR 0031): DB-010 owns SINGLE-column filters only.
 		// A multi-column WHERE (a AND b) wants a COMPOSITE index (@@index([a,b]),
 		// DB-013's recommendation), NOT a standalone index per column — so it is left

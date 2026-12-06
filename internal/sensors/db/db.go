@@ -287,6 +287,14 @@ func completenessNote(s *coredb.Schema) string {
 
 	var parts []string
 	reasonsShown := 0
+	dropGroups, otherGroups := 0, 0
+	for _, reason := range reasonOrder {
+		if strings.Contains(reason, string(coredb.ReasonUnresolvedDrop)) {
+			dropGroups++
+		} else {
+			otherGroups++
+		}
+	}
 	for _, reason := range reasonOrder {
 		if reasonsShown >= completenessInventoryReasonCap {
 			parts = append(parts, fmt.Sprintf("(+%d more reasons)", len(reasonOrder)-reasonsShown))
@@ -299,10 +307,18 @@ func completenessNote(s *coredb.Schema) string {
 			shown = names[:completenessInventoryTableCap]
 			suffix = fmt.Sprintf(" (+%d more)", len(names)-completenessInventoryTableCap)
 		}
+		// ADR 0094: on a table an unresolved DROP marked, the model may hold
+		// an object the database no longer has, so the rules that read those
+		// objects as PRESENT abstained as well — and saying only "absence-based"
+		// would understate it.
+		abstained := "Absence-based DB/DW rules abstained on them."
+		if strings.Contains(reason, string(coredb.ReasonUnresolvedDrop)) {
+			abstained = "Absence-based DB/DW rules abstained on them, and so did every rule that reads an index, " +
+				"a key or a foreign key as present (DB-011a, DB-011b, DB-051 and the code×schema cross DB-010/DB-013)."
+		}
 		parts = append(parts, fmt.Sprintf(
-			"codefit could not prove the structure of %d table(s) complete — %s: %s%s. "+
-				"Absence-based DB/DW rules abstained on them. %s",
-			len(names), reason, strings.Join(shown, ", "), suffix,
+			"codefit could not prove the structure of %d table(s) complete — %s: %s%s. %s %s",
+			len(names), reason, strings.Join(shown, ", "), suffix, abstained,
 			routingClause(routedCount[reason], len(names)),
 		))
 		reasonsShown++
@@ -326,7 +342,12 @@ func completenessNote(s *coredb.Schema) string {
 		))
 	}
 
-	if len(parts) > 0 {
+	// The exception is said whenever a group it is true of exists — every
+	// unproven table not marked by an unresolved DROP, or only unattributed
+	// statements — word for word as before ADR 0094. On drop-marked tables
+	// the cross abstains, so it is never said of them alone, and is qualified
+	// when they share the note with other groups.
+	if len(parts) > 0 && (otherGroups > 0 || dropGroups == 0) {
 		// F5 (4R ledger obs #1282): "Absence-based DB/DW rules abstained on
 		// them" is true for dbrules/dwrules, but a reader could reasonably
 		// take it as comprehensive. It is not: internal/core/crossrules
@@ -341,6 +362,9 @@ func completenessNote(s *coredb.Schema) string {
 		// TestSensorDB_CompletenessNote_DeclaresCrossrulesExceptionWhenNonEmpty).
 		parts = append(parts, "Declared exception: the code×schema cross (DB-010/DB-013) does not consult "+
 			"this completeness signal and may still emit surface items over these tables.")
+		if dropGroups > 0 {
+			parts = append(parts, "It abstains on the tables an unresolved DROP marked.")
+		}
 	}
 
 	return strings.Join(parts, " ")

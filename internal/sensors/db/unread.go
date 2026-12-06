@@ -88,6 +88,17 @@ const (
 	// act on, and it stays true as the resolver grows, while a diagnosis ages
 	// into a lie the moment it does.
 	reasonResolvedNoFiles unreadReason = "they resolved to no readable schema file at all"
+	// reasonDropsResolved: benign (ADR 0094). Every statement in the file is
+	// accounted for, and at least one is a DROP of an index or a constraint the
+	// reducer resolved: the object it named left the model, so nothing of the
+	// file survives in it — or the drop provably named nothing. Checked before
+	// the down-part and re-declaration reasons, whose sentences would call the
+	// drop data, permissions or a re-declaration; this one names what they can
+	// hold too.
+	reasonDropsResolved unreadReason = "every statement in them is accounted for and none of them adds schema: " +
+		"they remove an index or a constraint codefit resolved by name (that object already left the model) " +
+		"or provably name nothing, and the rest, if any, is data, permissions, a re-declaration of schema " +
+		"another source already declares, or a migration down part codefit deliberately did not apply"
 	// reasonUpAddsNothing: benign (ADR 0093). Every statement in the file is
 	// accounted for and none of them adds schema, and part of it is a migration
 	// DOWN section codefit deliberately did not apply. The two benign reasons
@@ -112,7 +123,7 @@ func (r unreadReason) defect() bool {
 
 // unreadSource is one configured schema INPUT that reached no rule.
 //
-// DECLARED COST (ADR 0072): Path is HETEROGENEOUS. For the five file-level
+// DECLARED COST (ADR 0072): Path is HETEROGENEOUS. For every file-level
 // reasons it is a resolved file path, relative to the project root. For
 // reasonResolvedNoFiles it is the database.schema_paths entry EXACTLY as written
 // in .codefit.yaml, because there is no file to name — the entry itself is what
@@ -218,11 +229,14 @@ func censusOf(s *coredb.Schema, path string) coredb.SourceStatements {
 //     traceless file under such a parser fall through to "declares no schema".
 //  4. At least one statement neither in the schema NOR explained: BLINDNESS,
 //     with wording unchanged from before this classification existed.
-//  5. Everything explained, and part of it was a migration down section that
-//     was deliberately not applied (ADR 0093). Before 6 and 7, because each of
+//  5. Everything explained, and part of it was a DROP of an index or a
+//     constraint the reducer resolved (ADR 0094). First of the benign
+//     outcomes, because its sentence is the only one that names a removal.
+//  6. Everything explained, and part of it was a migration down section that
+//     was deliberately not applied (ADR 0093). Before 7 and 8, because each of
 //     their sentences would describe the down statements falsely.
-//  6. Everything explained, and something was an idempotent re-declaration.
-//  7. Everything explained, and it was all data or permissions.
+//  7. Everything explained, and something was an idempotent re-declaration.
+//  8. Everything explained, and it was all data or permissions.
 func reasonFor(content []byte, census coredb.SourceStatements) unreadReason {
 	switch {
 	case sourcetext.ContainsNUL(content):
@@ -233,6 +247,8 @@ func reasonFor(content []byte, census coredb.SourceStatements) unreadReason {
 		return reasonNothingRecognized
 	case census.Unaccounted() > 0:
 		return reasonNothingRecognized
+	case census.Accounted[coredb.OutcomeDropResolved] > 0:
+		return reasonDropsResolved
 	case census.Accounted[coredb.OutcomeNotAppliedDownPart] > 0:
 		return reasonUpAddsNothing
 	case census.Accounted[coredb.OutcomeAlreadySatisfied] > 0:
