@@ -270,9 +270,10 @@ func stripGateRecords(t *testing.T, root string) {
 }
 
 // S10 rule 4 (and the fail-safe of an older binary): a baseline whose items
-// carry no record shows a gap-now item ONCE, with a reason that does not claim
-// it weakened, and stamps a no-gap item silently. Rule 5 follows: the scan
-// after that hides both again.
+// carry no record shows a gap-now item ONCE — every response here names every
+// endpoint (ADR 0092) — with a reason that does not claim it weakened, and
+// stamps a no-gap item silently. Rule 5 follows: the scan after that hides both
+// again.
 func TestScanAll_UnrecordedEntriesAreShownOnlyWithAGapNow(t *testing.T) {
 	const open = "app/open/route.ts"
 	root := reopenProject(t)
@@ -315,8 +316,9 @@ export async function POST(req: Request) {
 	mustBeHidden(t, again, helperGuardedFile, "the scan after the unrecorded showing")
 }
 
-// S10 rule 5: a reopened item is shown once; the next scan hides it again and
-// counts it known.
+// S10 rule 5: a reopened item is shown until a response names its endpoint —
+// here the first one does — and the next scan hides it again and counts it
+// known.
 func TestScanAll_ReopenedEndpointIsKnownAgainOnTheNextScan(t *testing.T) {
 	root := reopenProject(t)
 	mustWrite(t, root, helperGuardedFile, helperGuardedRoute)
@@ -691,8 +693,8 @@ func TestScanAll_ReopenNoteMentionsADroppedAcknowledgementOnlyWhenOneWas(t *test
 
 // S11 point 4 (ADR 0092), the consequence stated: an item accepted and then
 // weakened with NO scan in between — the accept reset its "no gap" record, so
-// there is nothing to measure a weakening against — is shown once as
-// unrecorded and KEEPS the acknowledgement just given; the scan after hides it
+// there is nothing to measure a weakening against — is shown as unrecorded
+// until a scan-all response names its endpoint, and KEEPS the acknowledgement just given; the scan after hides it
 // as acknowledged. This is the protection for an item whose weakening no
 // response named (its endpoint withheld) and that a human accepted anyway.
 func TestScanAll_AcceptThenWeakenWithNoScanBetweenKeepsTheAcknowledgement(t *testing.T) {

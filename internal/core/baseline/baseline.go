@@ -682,9 +682,10 @@ func (b *Baseline) Accept(fps []string, reason, at string) (accepted []string, e
 		// scan-all keeps a reopened item's previous record when the budget
 		// withholds its endpoint — and against a recorded "no gap" the next scan
 		// would reopen it as weakened and drop the acknowledgement just given.
-		// Unrecorded, it is shown once as unrecorded if it has a gap, keeping the
-		// acknowledgement, or stamped silently if it has none. A record that says
-		// "gap", or no record, has nothing to reopen against and is left alone.
+		// Unrecorded, it is shown as unrecorded if it has a gap — until a scan-all
+		// response names its endpoint — keeping the acknowledgement, or stamped
+		// silently if it has none. A record that says "gap", or no record, has
+		// nothing to reopen against and is left alone.
 		if it.Gate != nil && !it.Gate.Gap {
 			it.Gate = nil
 		}

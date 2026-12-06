@@ -61,8 +61,8 @@ The owner approved seven points (feature document `false-all-clears`, S11):
    change, accepting a weakened item whose endpoint was withheld left the stored record saying
    "no gap"; the next scan reopened it as `weakened` and dropped the acknowledgement just given.
    Now, when an acknowledgement is set on an item whose stored record says no gap, the record
-   is reset to unrecorded: the next scan shows the item once as `unrecorded` if it has a gap,
-   keeping the acknowledgement, or stamps it silently if it has none. A record that says gap,
+   is reset to unrecorded: the next scan shows the item as `unrecorded` if it has a gap, until
+   a scan-all response names its endpoint, keeping the acknowledgement, or stamps it silently if it has none. A record that says gap,
    or no record, is left alone. The only operation that sets an acknowledgement is
    `Baseline.Accept` (`codefit-baseline-accept`); `codefit-baseline-record-verdict` never sets
    one (ADR 0081), and no other operation writes `Ack`.
@@ -111,8 +111,8 @@ Both are declared in `COVERAGE.md` (`ts.baseline-reopen-limits`, limit 5), in
 
 - A project whose first response does not fit its budget is audited in batches: each full scan
   names the next part of the ranking, and the withheld part is never hidden as known.
-- An acknowledgement given and then followed by a weakening before any scan is shown once as
-  `unrecorded` with the acknowledgement kept, not as `weakened` with it dropped: the reset in
+- An acknowledgement given and then followed by a weakening before any scan is shown as
+  `unrecorded`, until a scan-all response names its endpoint, with the acknowledgement kept, not as `weakened` with it dropped: the reset in
   point 4 removes the record a weakening is measured against. After a scan stamps the record
   again, ADR 0091's point 6 applies unchanged.
 - The budget note on a response that withholds endpoints is 128 bytes longer. What the budget

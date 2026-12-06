@@ -1617,8 +1617,8 @@ exists to prevent — so they get their own answer
   response has named yet fails with "not in the baseline", because the item is not
   stored. Pinned by `TestScanAllNamed_NoRoomForAnyDroppableEndpointMakesNoProgress` and
   `TestScanAllNamed_AcceptingANeverNamedNewItemIsNotInTheBaseline`; (6) an older codefit that re-saves the baseline strips the records, so every
-  later scan by a newer codefit shows again, once, every item with a gap as
-  `unrecorded`, and a weakening in between is reported as `unrecorded`, not `weakened`.
+  later scan by a newer codefit shows again every item with a gap as `unrecorded`,
+  until a scan-all response names its endpoint, and a weakening in between is reported as `unrecorded`, not `weakened`.
 - **SQL-DDL dialect known limits (declared, not silent).** [id: db.sqlddl-dialect-limits] (1) A T-SQL routine
   body is captured to the `GO` batch separator (or EOF), so a `CREATE TABLE`-shaped
   fragment inside a `GO`-batched procedure/trigger body is **absorbed into the

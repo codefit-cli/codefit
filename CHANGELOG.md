@@ -26,7 +26,8 @@ All notable changes to codefit are documented here. The format is based on
   `version`, the response keys and the `baseline.*` counts are unchanged, and with nothing
   withheld the stored file is byte-identical to before. Accepting an item whose stored record
   says "no gap" now resets the record, so a weakening no response named does not cost the
-  acknowledgement: the item is shown once as `unrecorded` and keeps it. The budget note says
+  acknowledgement: the item is shown as `unrecorded`, until a response names its endpoint,
+  and keeps it. The budget note says
   withheld endpoints are not recorded; the delta note and the reopen reasons no longer
   promise that every reopened item is known on the next scan, and the count of dropped
   acknowledgements counts only items the response named. Declared in `COVERAGE.md`
