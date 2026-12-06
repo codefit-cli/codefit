@@ -15,6 +15,28 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **A `DROP` of an index or a constraint in a SQL migration now changes the audited
+  schema.** A standalone `DROP INDEX` was skipped silently, and every
+  `ALTER TABLE … DROP <word>` was read as a column drop with `<word>` as the column's
+  name, so `DROP CONSTRAINT`, `DROP PRIMARY KEY`, `DROP FOREIGN KEY`, `DROP INDEX` and
+  `DROP KEY` did nothing: the reconstructed table kept an index, a uniqueness, a primary
+  key or a foreign key the database no longer had, and every rule reasoned over it with
+  no warning — a dropped index that covered a foreign key never surfaced as missing, and
+  a drop-and-re-create left two indexes and a false duplicate. The SQL parser now records
+  the name every index and constraint is declared with and, when a `DROP` names exactly
+  one recorded object of the state just before it, removes exactly that object. When the
+  name does not resolve — an auto-generated name codefit does not derive, a name no
+  migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`
+  — the table is marked structure-not-proven under a new reason, and on such a table the
+  rules that read indexes, keys or foreign keys as present (DB-011a, DB-011b, DB-051, and
+  the code×schema cross DB-010/DB-013 in `codefit-scan-all`) abstain alongside the ones
+  that already abstained on any unproven table. The note of `codefit-scan-db` and of
+  `codefit-scan-all`'s `db` section names the table and the reason; a migration made
+  only of resolved drops is declared as such instead of as data or permissions. A project
+  with no such `DROP` gets a byte-identical result. Forms, verdicts and limits are in
+  `COVERAGE.md` (`db.sqlddl-drop-index-and-constraint`, a new `not_covered` entry in
+  `codefit-coverage`).
+  ([ADR 0094](docs/decisions/0094-a-drop-removes-exactly-what-it-names.md))
 - **A migration's down part is no longer applied to the audited schema.** The DB sensor
   replayed every statement of every `.sql` file, so the down part of a migration dropped
   what its up part created. A goose, dbmate or sql-migrate single-file migration, or a

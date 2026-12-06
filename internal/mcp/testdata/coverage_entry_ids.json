@@ -343,6 +343,10 @@
       "status": "not_covered"
     },
     {
+      "id": "db.sqlddl-drop-index-and-constraint",
+      "status": "not_covered"
+    },
+    {
       "id": "DB-201",
       "status": "delivered_elsewhere"
     }

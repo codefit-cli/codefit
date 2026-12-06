@@ -133,6 +133,10 @@ checks.
   covering index, duplicate/redundant indexes, sensitive columns in the clear, risks in
   procedure/trigger bodies — is SURFACE: yours to reason about, exactly like the endpoint
   surface.
+- A migration's `DROP` of an index or a constraint removes exactly what it names when
+  codefit recorded that name. When it cannot resolve the name, the table is marked not
+  proven: the rules that read its indexes, keys and foreign keys stay silent on it, and the
+  `note` names the table and the reason — read that table's DDL yourself.
 - `measured: false` means codefit could NOT read the schema (none configured, no parser for
   it, or every source unreadable). That is NOT clean — read the `note`, fix the config, re-run.
 - `surface` (both here and in `codefit-scan-all`'s `db` bucket) is a light INDEX —
