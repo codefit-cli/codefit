@@ -1,4 +1,4 @@
-# 0094 — a DROP removes exactly what it names
+# 0094 — a DROP removes exactly what it names, or marks the table
 
 Date: 2026-12-06
 Status: accepted
@@ -42,7 +42,9 @@ re-created in the same file on the same leading column. There are no MySQL `ALTE
 drop forms, no multi-action `ALTER` with a drop, and no index or table renames. Marking
 the table on every such `DROP` (the first wording of S5) would leave 20 of 111 tables not
 audited; resolving by name leaves 7, all in the one project that drops names no migration
-creates.
+creates. Measured afterwards with the DB sensor at this change (PostgreSQL dialect) on the
+same four sets: 112 tables in the model, 7 end not proven for the drop reason, all in one
+project, and 1 for another reason — identical with and without the case rule.
 
 ## Decision
 
@@ -192,8 +194,11 @@ was (no rule reads it); T-SQL `ADD CONSTRAINT <name> DEFAULT … FOR <col>` is s
 reduced, so its later drop marks; `CASCADE` marks referencing tables instead of removing
 their foreign keys; `DROP TABLE … CASCADE` does not remove foreign keys that referenced
 the table; in a T-SQL drop list a `COLUMN x` item after a constraint name is not read (as
-before, the table is marked unreduced) — a list of constraint names, `DROP CONSTRAINT a,
-[IF EXISTS] b`, is resolved name by name.
+before, the table is marked unreduced), and neither is a later item that itself starts with
+the keyword `CONSTRAINT` — `DROP CONSTRAINT a, CONSTRAINT b`, `DROP PERIOD FOR SYSTEM_TIME,
+CONSTRAINT a, b` — which also marks the table with the statement-could-not-be-reduced
+reason, not the drop reason (as before this decision) — a list of constraint names,
+`DROP CONSTRAINT a, [IF EXISTS] b`, is resolved name by name.
 
 ## Consequences
 

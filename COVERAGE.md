@@ -2236,12 +2236,15 @@ exists to prevent — so they get their own answer
     how a `DROP` of an **index or a constraint** is reduced — see the next entry;
     a `DROP TABLE` is reduced as before.)
 - **`DROP` of an index or a constraint (ADR 0094).** [id: db.sqlddl-drop-index-and-constraint]
-  In SQL migrations, a `DROP` of an index or a constraint removes **exactly** the
-  object it names when codefit recorded that exact name. An unresolved drop, or
-  one matching a recorded name only ignoring case, marks the table it can affect
-  structure-not-proven: rules reading its indexes, keys or foreign keys abstain,
-  and the note says so. A `DROP INDEX` that no table could hold is only declared
-  in the note.
+  In SQL migrations only `ALTER TABLE … DROP CONSTRAINT` (or T-SQL's bare
+  `DROP <name>`) and a standalone `DROP INDEX` remove an object, and only when
+  the name resolves to **exactly one** recorded object. MySQL's
+  `ALTER TABLE … DROP INDEX | KEY | PRIMARY KEY | FOREIGN KEY` always marks the
+  table; a name that is unresolved, matches a recorded one only ignoring case,
+  or could belong to more than one table marks the table or tables it can
+  affect structure-not-proven: rules reading their indexes, keys or foreign keys
+  abstain, and the note says so. A `DROP INDEX` that no table could hold is only
+  declared in the note.
   Before this, a standalone `DROP INDEX` was skipped silently and every
   `ALTER TABLE … DROP <word>` was read as a column drop with `<word>` as the
   column's name, so `DROP CONSTRAINT`, `DROP PRIMARY KEY`, `DROP FOREIGN KEY`,
@@ -2331,13 +2334,17 @@ exists to prevent — so they get their own answer
     … FOR <column>` is not reduced (as before), so a later drop of that name
     marks the table; a `CASCADE` drop marks the referencing tables rather than
     removing their foreign keys; `DROP TABLE … CASCADE` does not remove the
-    foreign keys that referenced the dropped table.
-  - **Measured,** before the case rule above was added: on the up parts of four
-    real PostgreSQL migration sets (111 tables), resolving by name leaves 7
-    tables marked — all in the one project that drops constraint names no
-    migration creates — where marking the table on every such `DROP` would have
-    left 20; a drop naming an object in another case than it was created with
-    marks more.
+    foreign keys that referenced the dropped table; in a T-SQL `DROP` list, a
+    later item that itself starts with the keyword `CONSTRAINT`
+    (`DROP CONSTRAINT a, CONSTRAINT b`;
+    `DROP PERIOD FOR SYSTEM_TIME, CONSTRAINT a, b`) or with `COLUMN` is not
+    reduced, as before this change: the table is marked with the
+    statement-could-not-be-reduced reason, not the drop reason.
+  - **Measured** with the DB sensor at this change (PostgreSQL dialect) on the up
+    parts of four real migration sets: 112 tables in the model, 7 end not proven
+    for the drop reason, all in one project, and 1 for another reason; the counts
+    before the case rule above was added are identical, so the case rule marked
+    nothing more there.
 
 ## Dependency CVEs (OSV.dev)
 

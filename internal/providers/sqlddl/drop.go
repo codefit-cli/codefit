@@ -11,8 +11,10 @@ import (
 // (ADR 0094). The property it delivers: for every table that ends the replay
 // with its structure proven, the indexes, primary key, uniques and foreign keys
 // in the model are the ones the database would have after running the up parts.
-// A DROP whose target the reducer can name exactly removes exactly that object;
-// a DROP it cannot resolve marks its table under db.ReasonUnresolvedDrop.
+// An ALTER TABLE ... DROP CONSTRAINT or a standalone DROP INDEX whose name
+// resolves to exactly one recorded object removes exactly that object; any
+// other such DROP it does not resolve (MySQL's ALTER TABLE forms always) marks
+// the table or tables it can affect under db.ReasonUnresolvedDrop.
 // Wrongly removing an object is as bad as wrongly keeping one, so nothing here
 // ever removes on a guess.
 //

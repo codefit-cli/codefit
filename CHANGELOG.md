@@ -23,9 +23,10 @@ All notable changes to codefit are documented here. The format is based on
   key or a foreign key the database no longer had, and every rule reasoned over it with
   no warning — a dropped index that covered a foreign key never surfaced as missing, and
   a drop-and-re-create left two indexes and a false duplicate. The SQL parser now records
-  the name every index and constraint is declared with and, when a `DROP` names exactly
+  the name every index and constraint is declared with and, when an `ALTER TABLE … DROP
+  CONSTRAINT` (or T-SQL's bare `DROP <name>`) or a standalone `DROP INDEX` names exactly
   one recorded object of the state just before it, removes exactly that object. When the
-  name does not resolve — an auto-generated name codefit does not derive, a name no
+  name does not resolve, or could belong to more than one table — an auto-generated name codefit does not derive, a name no
   migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`,
   a name that matches a recorded one only in another case (never removed: identifier case
   is not folded yet) — the table it can affect is marked structure-not-proven under a new

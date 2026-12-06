@@ -142,9 +142,10 @@ type dropForm struct {
 // action that adds to the model, so the census traces that statement by
 // position rather than accounting it.
 var contributingForms = map[string]bool{
-	"pg DROP CONSTRAINT then re-ADD in one ALTER":           true,
-	"tsql DROP CONSTRAINT then COLUMN in one list":          true,
-	"tsql DROP CONSTRAINT list with PERIOD FOR SYSTEM_TIME": true,
+	"pg DROP CONSTRAINT then re-ADD in one ALTER":               true,
+	"tsql DROP CONSTRAINT then COLUMN in one list":              true,
+	"tsql DROP CONSTRAINT list with PERIOD FOR SYSTEM_TIME":     true,
+	"tsql DROP CONSTRAINT list with a later CONSTRAINT keyword": true,
 }
 
 func dropForms() []dropForm {
@@ -354,6 +355,15 @@ func dropForms() []dropForm {
 			// Every constraint of a is named, so IF EXISTS of an unknown name
 			// is provably nothing; the first name resolves and is removed.
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=y fk=p_id>p.id proven"}},
+		{"tsql DROP CONSTRAINT list with a later CONSTRAINT keyword", ts, tsBase + "ALTER TABLE a DROP CONSTRAINT a_x_uq, CONSTRAINT a_p_fk;\n", verdictRemoves,
+			// Declared limit, as before ADR 0094: an item that itself starts with
+			// CONSTRAINT is not read, so its foreign key stays and the table is
+			// marked unreduced (not by the drop reason); the first name resolves.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=y fk=p_id>p.id unproven"}},
+		{"tsql DROP PERIOD list with a later CONSTRAINT keyword", ts, tsBase + "ALTER TABLE a DROP PERIOD FOR SYSTEM_TIME, CONSTRAINT a_x_uq, a_p_fk;\n", verdictUnchanged,
+			// Declared limit, as before ADR 0094: nothing after the PERIOD item is
+			// reduced; the table is marked unreduced, never by the drop reason.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id unproven"}},
 		{"tsql DROP CONSTRAINT then COLUMN in one list", ts, tsBase + "ALTER TABLE a DROP CONSTRAINT a_x_uq, COLUMN x;\n", verdictRemoves,
 			// The constraint is removed; the bare `COLUMN x` continuation is not
 			// read, as before ADR 0094 (a column-list gap, not a drop of an index
