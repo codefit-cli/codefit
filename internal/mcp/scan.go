@@ -305,7 +305,8 @@ func coverageResponse(m coverage.Manifest, derived bool, want []string, budget i
 }
 
 // deriveManifest builds the FLOOR coverage answer (R1) from a provider's
-// Capability(): the security/practices rule ids it declares, prose for each
+// Capability(): the security/practices rule ids it declares (practices ones as
+// not_covered, see the comment on deriveManifest itself), prose for each
 // surface category it maps, and prose for each it does NOT — the not-mapped
 // half derived from surface.DeriveCoverage against the locked
 // surface.ProviderCategories vocabulary, never a literal list of category
@@ -354,16 +355,37 @@ func ruleEntry(id, family string, rs providers.RuleSet) coverage.Entry {
 	}
 }
 
+// notRunEntry builds the entry of a rule the provider implements but no
+// production path runs. It is ruleEntry's entry with the "not run" statement
+// appended to the claim and, when the rule carries a declared limit, to the
+// detail too, so neither view of the entry can be read without it and the limit
+// stays reachable from the same entry.
+func notRunEntry(id, family, language string, rs providers.RuleSet) coverage.Entry {
+	e := ruleEntry(id, family, rs)
+	notRun := fmt.Sprintf(" — implemented in the %s provider but NOT run: no codefit tool runs %s rules today "+
+		"(there is no %s sensor), so no scan reports it and a clean scan says nothing about it", language, family, family)
+	e.Claim += notRun
+	if e.Detail != "" {
+		e.Detail += notRun
+	}
+	return e
+}
+
+// deriveManifest serves declared PRACTICES rules as not_covered, never as
+// deterministic. Declared says what the provider implements (ADR 0064), not
+// what codefit runs: no production path calls AnalyzePractices for any language
+// (there is no practices sensor and no tool that runs one), so a practices rule
+// is never checked by any scan. Serving it as deterministic told an agent a clean
+// scan had checked it. This holds for every provider, not only Go, and stops
+// holding only by a deliberate change when a practices tool exists — pinned by
+// TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices.
 func deriveManifest(p providers.LanguageProvider) coverage.Manifest {
 	cap := p.Capability()
 	cs := surface.DeriveCoverage(cap.Surface)
 
-	det := make([]coverage.Entry, 0, len(cap.Security.Declared)+len(cap.Practices.Declared))
+	det := make([]coverage.Entry, 0, len(cap.Security.Declared))
 	for _, id := range cap.Security.Declared {
 		det = append(det, ruleEntry(id, "security", cap.Security))
-	}
-	for _, id := range cap.Practices.Declared {
-		det = append(det, ruleEntry(id, "practices", cap.Practices))
 	}
 
 	reasoning := make([]coverage.Entry, 0, len(cs.Mapped))
@@ -376,7 +398,11 @@ func deriveManifest(p providers.LanguageProvider) coverage.Manifest {
 		})
 	}
 
-	notCovered := make([]coverage.Entry, 0, len(cs.NotMapped)+len(cap.Security.Excluded)+len(cap.Practices.Excluded))
+	notCovered := make([]coverage.Entry, 0,
+		len(cap.Practices.Declared)+len(cs.NotMapped)+len(cap.Security.Excluded)+len(cap.Practices.Excluded))
+	for _, id := range cap.Practices.Declared {
+		notCovered = append(notCovered, notRunEntry(id, "practices", p.Language(), cap.Practices))
+	}
 	for _, c := range cs.NotMapped {
 		notCovered = append(notCovered, coverage.Entry{
 			ID: surfaceEntryID(c),

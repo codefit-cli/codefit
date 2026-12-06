@@ -2201,10 +2201,21 @@ OSV reports it**, the first fixed version, and references.
 
 ## Go
 
-The Go provider audits codefit itself (self-audit in CI): static security
-(hardcoded secrets, weak crypto) and best-practice detectors via `go/ast`, plus
-authorization surface for HTTP handlers. A full prose manifest like the one above
-lands when the Go provider emits one.
+The Go provider runs static security detectors via `go/ast` (hardcoded secrets,
+weak crypto) — codefit's self-audit, an integration test inside `go test ./...`
+run in CI, runs them over codefit itself through the security sensor — and maps
+the authorization surface of HTTP handlers. A full prose manifest like the one
+above lands when the Go provider emits one.
+
+**The Go best-practice rules are implemented and not run.** The provider
+implements `PRAC-001`, `PRAC-002`, `PRAC-003` and `PRAC-005`, but no codefit tool
+runs practices rules today: there is no practices sensor, so no scan reports
+them, and a clean scan says nothing about them. `codefit-coverage` for Go serves
+each of the four as `not_covered`, with a claim that says exactly that.
+`PRAC-004` is permanently dropped
+([ADR 0056](docs/decisions/0056-a-practices-rule-affirms-only-what-it-checked-and-prac-004-is-dropped.md)).
+Running the practices rules is roadmap work
+([`docs/specs/practices-dimension.md`](docs/specs/practices-dimension.md)).
 
 **Hardcoded secrets (`SEC-001`) — what the Go check affirms, and what it does
 not.** It fires when an identifier whose **name** denotes a credential — matched

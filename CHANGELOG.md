@@ -15,6 +15,18 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **`codefit-coverage` for Go no longer says the best-practice rules are checked.** The
+  answer for Go is derived from the provider's declared capability, and it served each
+  declared practices rule (`PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`) as
+  `deterministic`. The rules are implemented in the Go provider, but no tool runs them —
+  there is no practices sensor — so an agent was told a clean scan had checked rules no
+  scan runs. Each of the four is now served as `not_covered`, with a claim that says it
+  is implemented and not run. The ids are unchanged; in the index they now follow
+  `surface.authz`, inside the not-covered group. This holds for any language whose
+  coverage is derived, and a test fails if a practices rule is served as `deterministic`
+  while nothing runs practices rules. No scan output, score or tool list changes, and the
+  TypeScript answer is unchanged. `COVERAGE.md` no longer says the self-audit covers
+  best-practice detectors: it runs only the security sensor.
 - **`codefit-scan-all` records an item as seen only when its response named it.** The next
   baseline was computed before the response budget decided which endpoints the response
   names, and saved whole whenever the response was not still over budget. Every item on an

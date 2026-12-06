@@ -25,24 +25,24 @@
       "status": "deterministic"
     },
     {
+      "id": "surface.authz",
+      "status": "reasoning"
+    },
+    {
       "id": "PRAC-001",
-      "status": "deterministic"
+      "status": "not_covered"
     },
     {
       "id": "PRAC-002",
-      "status": "deterministic"
+      "status": "not_covered"
     },
     {
       "id": "PRAC-003",
-      "status": "deterministic"
+      "status": "not_covered"
     },
     {
       "id": "PRAC-005",
-      "status": "deterministic"
-    },
-    {
-      "id": "surface.authz",
-      "status": "reasoning"
+      "status": "not_covered"
     },
     {
       "id": "surface.idor",
