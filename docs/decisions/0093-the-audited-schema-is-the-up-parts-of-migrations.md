@@ -46,14 +46,30 @@ not read like one.
    | goose | section `-- +goose Down`: a line starting with `--` and containing `+goose`, no leading whitespace, the rest after removing every `--` and the first `+goose` compared with `EqualFold` | `internal/sqlparser/parser.go` in github.com/pressly/goose |
    | dbmate | section `^--\s*migrate:down(\s*$\|\s+\S+)`, case-sensitive | `pkg/dbmate/migration.go` in github.com/amacneil/dbmate |
    | sql-migrate | section: prefix `-- +migrate ` and first field exactly `Down` | `sqlparse/sqlparse.go` in github.com/rubenv/sql-migrate |
-   | node-pg-migrate | section `(?im)^\s*--(?:[^\S\r\n]\|-)*down[^\S\r\n]+migration` | `src/sqlMigration.ts` in github.com/salsita/node-pg-migrate |
+   | node-pg-migrate | section, **narrowed** (see below): the whole line `--`, optional spaces or dashes, `down`, whitespace, `migration`, optional trailing whitespace, case-insensitive; only after the same tool's up marker earlier in the file. The tool's own expression is the prefix match `(?im)^\s*--(?:[^\S\r\n]\|-)*down[^\S\r\n]+migration` | `src/sqlMigration.ts` in github.com/salsita/node-pg-migrate |
    | tern | section after `---- create above / drop below ----` | `migrate/migrate.go` in github.com/jackc/tern |
 
    A section runs from its down marker to the **same tool's** next up marker, or to the
-   end of the file. A marker is honoured **only as a line comment at a statement
+   end of the file. A **down** marker is honoured **only as a line comment at a statement
    boundary** — never inside a string, a block comment, a dollar-quoted body or the middle
-   of a statement. Anything that does not match one of these forms exactly is applied as
-   before.
+   of a statement, so it can never cut an up statement in half. An **up** marker that
+   ends a down section is honoured even in the middle of a statement (still only as a
+   real line comment): a down part whose last statement has no terminator — dbmate
+   documents several up/down pairs in one file — would otherwise swallow the next up part
+   into the down section, and with it every table that up part creates. The pending text
+   is flushed there as one down statement, counted and not applied. Anything that does
+   not match one of these forms exactly is applied as before.
+
+   **node-pg-migrate is narrowed on purpose.** Its own expression is a prefix match with
+   no end anchor, and node-pg-migrate's marker is plain words. Applied to every `.sql`
+   file of every project, it matched ordinary prose — `-- Down migration is not
+   supported: this migration is irreversible.` in a Flyway `V1__` file, `-- Down
+   migration: see 1_a.down.sql` in a golang-migrate up file — and silently skipped the
+   rest of an up file: a false "nothing here" over real schema. Closing that blindness
+   outranks covering every spelling the tool accepts, so codefit honours only the whole
+   line its template writes, and a down marker only after this tool's up marker earlier
+   in the same file. Every other tool's marker carries a token prose does not use
+   (`+goose`, `migrate:`, `+migrate`, tern's separator) and needs no such condition.
 
 3. **Where the recognition lives: the SQL parser** (`internal/providers/sqlddl`). The
    sensor selects and orders source files; the parser owns every lexical fact about SQL,
@@ -94,6 +110,11 @@ Applied as before, so a down part there still drops the up part's schema:
   declares for `V1.1__`; a configured undo prefix or separator other than `U` and `__`;
 - a tern separator anywhere other than the start of its own line (tern splits on it
   anywhere in the body);
+- a node-pg-migrate marker line with anything after `migration`, and a node-pg-migrate
+  down marker with no up marker before it in the same file;
+- under the MySQL dialect, a marker written with `--` directly followed by a non-space
+  (`--+goose Down`, `---- Down Migration`, tern's separator): MySQL opens a `--` comment
+  only when whitespace follows, so that line is statement text there, not a comment;
 - a down marker in any other spelling or position than the ones above, and any other
   tool's convention.
 
@@ -114,6 +135,7 @@ contributed nothing (observed; out of scope here).
 - golang-migrate pairs no longer depend on the alphabet for their result.
 - The `codefit-coverage` index gains one `not_covered` entry, `db.migration-down-parts`,
   appended after the existing DB entries.
-- A comment that happens to match a recognized marker exactly at a statement boundary in a
-  project that does not use that tool makes the rest of the section unapplied. That is the
-  tool's own grammar, and the skip is named in the note, so it cannot pass unseen.
+- A node-pg-migrate file whose marker lines carry extra text, or whose down marker has no
+  up marker before it, is applied whole, as before this ADR — its down part still drops
+  the up part's schema. That is the accepted cost of not letting prose skip real schema
+  anywhere else, and it is declared in `COVERAGE.md` (`db.migration-down-parts`).

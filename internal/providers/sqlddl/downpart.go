@@ -103,15 +103,37 @@ var (
 	dbmateUp   = regexp.MustCompile(`^--\s*migrate:up(\s*$|\s+\S+)`)
 )
 
-// nodePgMigrateDown / nodePgMigrateUp are node-pg-migrate's own expressions
-// for SQL migration files, with flags "im"
-// (https://github.com/salsita/node-pg-migrate/blob/main/src/sqlMigration.ts):
-// `^\s*--(?:[^\S\r\n]|-)*${direction}[^\S\r\n]+migration`. They are applied to
-// the comment text after the leading whitespace the expression allows.
+// nodePgMigrateDown / nodePgMigrateUp recognize node-pg-migrate's SQL-file
+// markers in a deliberately NARROWED form. The tool's own expression, with
+// flags "im" (https://github.com/salsita/node-pg-migrate/blob/main/src/sqlMigration.ts),
+// is `^\s*--(?:[^\S\r\n]|-)*${direction}[^\S\r\n]+migration` — a PREFIX
+// match. Applied to every .sql file of every project, that prefix also matches
+// ordinary prose ("-- Down migration is not supported: …"), and the rest of an
+// UP file was then silently skipped. Closing that blindness outranks covering
+// every spelling the tool accepts (ADR 0093), so codefit honours only:
+//
+//   - the WHOLE line as the marker the tool's template writes: "--", the tool's
+//     optional run of horizontal whitespace or dashes, the direction word,
+//     horizontal whitespace, "migration", optional trailing horizontal
+//     whitespace, end of line — case-insensitive, as the tool is; and
+//   - a DOWN marker only after this tool's UP marker appeared earlier in the
+//     same file (downNeedsEarlierUp; split tracks it).
+//
+// DECLARED LIMIT — a marker line with anything after "migration", or a down
+// marker with no up marker before it, is applied as before.
 var (
-	nodePgMigrateDown = regexp.MustCompile(`(?i)^--(?:[^\S\r\n]|-)*down[^\S\r\n]+migration`)
-	nodePgMigrateUp   = regexp.MustCompile(`(?i)^--(?:[^\S\r\n]|-)*up[^\S\r\n]+migration`)
+	nodePgMigrateDown = regexp.MustCompile(`(?i)^--(?:[^\S\r\n]|-)*down[^\S\r\n]+migration[^\S\r\n]*$`)
+	nodePgMigrateUp   = regexp.MustCompile(`(?i)^--(?:[^\S\r\n]|-)*up[^\S\r\n]+migration[^\S\r\n]*$`)
 )
+
+// downNeedsEarlierUp reports whether a down marker of form opens a section only
+// when the same tool's up marker appeared earlier in the same file. Only
+// node-pg-migrate needs it: its marker is plain words a person can also write
+// as prose, while every other tool's marker carries a token no prose uses
+// (+goose, migrate:, +migrate, tern's separator).
+func downNeedsEarlierUp(form db.DownForm) bool {
+	return form == db.DownFormNodePgMigrate
+}
 
 // ternSeparator is tern's split string
 // (https://github.com/jackc/tern/blob/master/migrate/migrate.go:

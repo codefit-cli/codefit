@@ -135,47 +135,64 @@ func TestDownPart_MarkerGrammar(t *testing.T) {
 		marker string
 		form   db.DownForm // "" = must be applied, not a down marker
 		why    string
+		// afterUp puts node-pg-migrate's whole-line up marker on the first line
+		// of the file: that tool's down marker is honoured only after one.
+		afterUp bool
 	}{
 		// goose: column 0, "+goose" removed, rest EqualFold "Down".
-		{"-- +goose Down", db.DownFormGoose, "goose's documented annotation"},
-		{"-- +goose down", db.DownFormGoose, "goose compares with strings.EqualFold"},
-		{"--+goose Down", db.DownFormGoose, "goose removes every -- and trims"},
-		{"-- +goose Down\r", db.DownFormGoose, "a CRLF file"},
-		{"  -- +goose Down", "", "goose rejects an annotation with leading whitespace"},
-		{"-- +goose Down now", "", "goose's command would be \"Down now\", not Down"},
-		{"-- goose Down", "", "no +goose token"},
+		{"-- +goose Down", db.DownFormGoose, "goose's documented annotation", false},
+		{"-- +goose down", db.DownFormGoose, "goose compares with strings.EqualFold", false},
+		{"--+goose Down", db.DownFormGoose, "goose removes every -- and trims", false},
+		{"-- +goose Down\r", db.DownFormGoose, "a CRLF file", false},
+		{"  -- +goose Down", "", "goose rejects an annotation with leading whitespace", false},
+		{"-- +goose Down now", "", "goose's command would be \"Down now\", not Down", false},
+		{"-- goose Down", "", "no +goose token", false},
 		// dbmate: ^--\s*migrate:down(\s*$|\s+\S+), case-sensitive.
-		{"-- migrate:down", db.DownFormDbmate, "dbmate's documented marker"},
-		{"--migrate:down", db.DownFormDbmate, `dbmate allows \s* after --`},
-		{"-- migrate:down transaction:false", db.DownFormDbmate, "dbmate options after the marker"},
-		{" -- migrate:down", "", "dbmate anchors -- at column 0"},
-		{"-- migrate:downgrade", "", "dbmate requires whitespace or end of line after the marker"},
-		{"-- Migrate:Down", "", "dbmate's expression is case-sensitive"},
+		{"-- migrate:down", db.DownFormDbmate, "dbmate's documented marker", false},
+		{"--migrate:down", db.DownFormDbmate, `dbmate allows \s* after --`, false},
+		{"-- migrate:down transaction:false", db.DownFormDbmate, "dbmate options after the marker", false},
+		{" -- migrate:down", "", "dbmate anchors -- at column 0", false},
+		{"-- migrate:downgrade", "", "dbmate requires whitespace or end of line after the marker", false},
+		{"-- Migrate:Down", "", "dbmate's expression is case-sensitive", false},
 		// sql-migrate: HasPrefix "-- +migrate ", first field exactly "Down".
-		{"-- +migrate Down", db.DownFormSQLMigrate, "sql-migrate's documented directive"},
-		{"-- +migrate Down notransaction", db.DownFormSQLMigrate, "sql-migrate options are further fields"},
-		{"-- +migrate down", "", "sql-migrate compares case-sensitively"},
-		{"--  +migrate Down", "", "sql-migrate's prefix has exactly one space"},
-		{"-- +migrateDown", "", "no space after the prefix"},
-		// node-pg-migrate: (?im)^\s*--(?:[^\S\r\n]|-)*down[^\S\r\n]+migration
-		{"-- Down Migration", db.DownFormNodePgMigrate, "node-pg-migrate's documented marker"},
-		{"-- down migration", db.DownFormNodePgMigrate, "node-pg-migrate's expression is case-insensitive"},
-		{"  -- Down Migration", db.DownFormNodePgMigrate, `node-pg-migrate allows ^\s* before --`},
-		{"---- Down Migration", db.DownFormNodePgMigrate, "node-pg-migrate allows dashes after --"},
-		{"-- Downgrade migration", "", "node-pg-migrate requires whitespace after the direction word"},
-		{"-- the down migration lives elsewhere", "", "only spaces or dashes may separate -- and the direction"},
+		{"-- +migrate Down", db.DownFormSQLMigrate, "sql-migrate's documented directive", false},
+		{"-- +migrate Down notransaction", db.DownFormSQLMigrate, "sql-migrate options are further fields", false},
+		{"-- +migrate down", "", "sql-migrate compares case-sensitively", false},
+		{"--  +migrate Down", "", "sql-migrate's prefix has exactly one space", false},
+		{"-- +migrateDown", "", "no space after the prefix", false},
+		// node-pg-migrate, NARROWED (ADR 0093): the whole line is the marker the
+		// tool's template writes, and a down marker counts only after this
+		// tool's up marker earlier in the same file.
+		{"-- Down Migration", db.DownFormNodePgMigrate, "node-pg-migrate's template marker after its up marker", true},
+		{"-- down migration", db.DownFormNodePgMigrate, "node-pg-migrate's expression is case-insensitive", true},
+		{"  -- Down Migration", db.DownFormNodePgMigrate, `node-pg-migrate allows ^\s* before --`, true},
+		{"---- Down Migration", db.DownFormNodePgMigrate, "node-pg-migrate allows dashes after --", true},
+		{"--\tdown\tmigration", db.DownFormNodePgMigrate, "horizontal whitespace around the direction word", true},
+		{"-- Down Migration  ", db.DownFormNodePgMigrate, "trailing horizontal whitespace", true},
+		{"-- Down Migration", "", "no node-pg-migrate up marker earlier in the file", false},
+		{"--\tdown\tmigration", "", "no node-pg-migrate up marker earlier in the file", false},
+		{"-- Down migration is not supported: this migration is irreversible.", "", "prose after the marker words", true},
+		{"-- Down migrations live in a separate folder.", "", "prose after the marker words", true},
+		{"-- DOWN MIGRATION: none", "", "text after the marker words", true},
+		{"-- Down Migration extra", "", "anything after `migration` on the line", true},
+		{"-- Downgrade migration", "", "node-pg-migrate requires whitespace after the direction word", true},
+		{"-- the down migration lives elsewhere", "", "only spaces or dashes may separate -- and the direction", true},
 		// tern: the literal separator.
-		{"---- create above / drop below ----", db.DownFormTern, "tern's separator"},
-		{"  ---- create above / drop below ----", "", "codefit honours tern's separator only at the start of a line"},
-		{"-- create above / drop below", "", "not tern's separator"},
+		{"---- create above / drop below ----", db.DownFormTern, "tern's separator", false},
+		{"  ---- create above / drop below ----", "", "codefit honours tern's separator only at the start of a line", false},
+		{"-- create above / drop below", "", "not tern's separator", false},
 		// Liquibase formatted SQL: rollback lines are comments; nothing to skip.
-		{"--rollback DROP TABLE keep_before;", "", "a Liquibase rollback is a comment the splitter already discards"},
-		{"-- DOWN", "", "a bare word is no tool's marker"},
+		{"--rollback DROP TABLE keep_before;", "", "a Liquibase rollback is a comment the splitter already discards", false},
+		{"-- DOWN", "", "a bare word is no tool's marker", false},
 	}
 	for _, c := range cases {
 		t.Run(strings.TrimSpace(c.marker), func(t *testing.T) {
 			const file = "migrations/m.sql"
-			s := parseSources(t, [2]string{file, markerFile(c.marker)})
+			src, markerLine := markerFile(c.marker), 2
+			if c.afterUp {
+				src, markerLine = "-- Up Migration\n"+src, 3
+			}
+			s := parseSources(t, [2]string{file, src})
 			if !hasTable(s, "keep_before") {
 				t.Fatalf("keep_before missing — %s", c.why)
 			}
@@ -189,7 +206,7 @@ func TestDownPart_MarkerGrammar(t *testing.T) {
 			if hasTable(s, "after_marker") {
 				t.Fatalf("%q must open a down section (%s), but after_marker was applied", c.marker, c.why)
 			}
-			want := []db.DownPart{{Pos: db.Pos{File: file, Line: 2}, Form: c.form, Statements: 1}}
+			want := []db.DownPart{{Pos: db.Pos{File: file, Line: markerLine}, Form: c.form, Statements: 1}}
 			if !equalDownParts(s.DownParts, want) {
 				t.Fatalf("DownParts = %+v, want %+v", s.DownParts, want)
 			}
@@ -322,6 +339,10 @@ func TestDownPart_ConventionCensus(t *testing.T) {
 			[][2]string{{"m/V1__a.sql", pairUp}, {"m/U1.1__a.sql", pairDown}}, ""},
 		{"Flyway", "not covered", "a configured undo prefix other than U: applied as before",
 			[][2]string{{"m/V1__a.sql", pairUp}, {"m/UNDO1__a.sql", pairDown}}, ""},
+		{"node-pg-migrate", "not covered", "a down marker line with text after `migration`: applied as before",
+			[][2]string{{"m/1_a.sql", "-- Up Migration\n" + pairUp + "-- Down Migration: reverses the above\n" + pairDown}}, ""},
+		{"node-pg-migrate", "not covered", "a down marker with no up marker earlier in the file: applied as before",
+			[][2]string{{"m/1_a.sql", pairUp + "-- Down Migration\n" + pairDown}}, ""},
 		{"tern", "not covered", "separator not at the start of its own line (tern splits on it anywhere): applied as before",
 			[][2]string{{"m/001_a.sql", pairUp + "  ---- create above / drop below ----\n" + pairDown}}, ""},
 	}
@@ -403,4 +424,36 @@ func equalDownParts(got, want []db.DownPart) bool {
 		}
 	}
 	return true
+}
+
+// TestDownPart_MySQLDashDashNeedsWhitespace pins a DECLARED LIMIT: under the
+// MySQL dialect "--" opens a comment only when whitespace follows it (MySQL's
+// own rule, Dialect.LineComments RequireBoundaryAfter), so a marker spelled
+// with "--" directly followed by a non-space — goose's "--+goose Down",
+// node-pg-migrate's "---- Down Migration", tern's separator — is statement
+// text there, never a comment, and opens no down section. The control row
+// shows the same tool's marker with a space IS recognized under MySQL.
+func TestDownPart_MySQLDashDashNeedsWhitespace(t *testing.T) {
+	mysql := sqlddl.New(sqlddl.WithDialect(sqlddl.MySQL()))
+	cases := []struct {
+		name, src  string
+		recognized bool
+	}{
+		{"goose --+goose Down", "-- +goose Up\nCREATE TABLE m_goose (id INT PRIMARY KEY);\n--+goose Down\nDROP TABLE m_goose;\n", false},
+		{"node-pg-migrate ---- Down Migration", "-- Up Migration\nCREATE TABLE m_np (id INT PRIMARY KEY);\n---- Down Migration\nDROP TABLE m_np;\n", false},
+		{"tern separator", "CREATE TABLE m_tern (id INT PRIMARY KEY);\n---- create above / drop below ----\nDROP TABLE m_tern;\n", false},
+		{"control: goose -- +goose Down", "-- +goose Up\nCREATE TABLE m_ctl (id INT PRIMARY KEY);\n-- +goose Down\nDROP TABLE m_ctl;\n", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := mysql.ParseSchema([]providers.SourceFile{{Path: "migrations/m.sql", Content: []byte(c.src)}})
+			if err != nil {
+				t.Fatalf("ParseSchema: %v", err)
+			}
+			t.Logf("tables=%q downParts=%+v census=%+v", sortedTables(s), s.DownParts, s.Sources["migrations/m.sql"])
+			if got := len(s.DownParts) == 1; got != c.recognized {
+				t.Fatalf("recognized=%v, want %v: DownParts %+v", got, c.recognized, s.DownParts)
+			}
+		})
+	}
 }

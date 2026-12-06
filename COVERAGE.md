@@ -2182,12 +2182,23 @@ exists to prevent — so they get their own answer
       end of the file: goose `-- +goose Down` (column 0, direction
       case-insensitive), dbmate `-- migrate:down` (column 0, case-sensitive,
       followed by whitespace or end of line), sql-migrate `-- +migrate Down`
-      (exact prefix, case-sensitive), node-pg-migrate `-- Down Migration` (leading
-      whitespace allowed, case-insensitive), tern
-      `---- create above / drop below ----` at the start of a line.
-    A section marker is honoured **only** as a line comment at a statement
+      (exact prefix, case-sensitive), node-pg-migrate `-- Down Migration` in a
+      **narrowed** form (below), tern `---- create above / drop below ----` at the
+      start of a line.
+    - node-pg-migrate, narrowed: the **whole line** is the marker the tool's
+      template writes — `--`, optional spaces or dashes, the direction word,
+      whitespace, `migration`, optional trailing whitespace — case-insensitive,
+      leading whitespace allowed; and a down marker counts only after the same
+      tool's `-- Up Migration` earlier in the same file. The tool's own expression
+      is a prefix match that also matches ordinary prose (*"-- Down migration is
+      not supported: …"*), which used to skip the rest of an up file; closing that
+      blindness outranks covering every spelling the tool accepts.
+    A **down** marker is honoured **only** as a line comment at a statement
     boundary — never inside a string, a block comment, a dollar-quoted body or the
-    middle of a statement — and only the same tool's up marker ends a section.
+    middle of a statement. Only the same tool's **up** marker ends a section, and
+    inside a down section it does so even in the middle of a statement: a down
+    part whose last statement has no terminator is flushed there as one down
+    statement, so it cannot swallow the next up part.
   - **How a skip is accounted.** The skipped statements are counted in the
     per-file statement census as deliberately not applied
     (`not-applied-down-part`), never as lost, and the note of `codefit-scan-db`
@@ -2203,8 +2214,14 @@ exists to prevent — so they get their own answer
     the up part's schema): a Flyway undo file with a dotted version (`U1.1__` —
     the same limit as `V1.1__`); a configured undo prefix or separator other than
     `U` and `__`; a tern separator anywhere other than the start of its own line
-    (tern itself splits on it anywhere in the body); a down marker in any other
-    spelling or position than the ones above; any other tool's convention.
+    (tern itself splits on it anywhere in the body); a node-pg-migrate marker line
+    with anything after `migration`, or a node-pg-migrate down marker with no up
+    marker before it in the same file; a down marker in any other spelling or
+    position than the ones above; any other tool's convention. Under the **MySQL**
+    dialect `--` opens a comment only when whitespace follows it (MySQL's own
+    rule), so a marker written with `--` directly followed by a non-space —
+    goose's `--+goose Down`, node-pg-migrate's `---- Down Migration`, tern's
+    separator — is statement text there and is not recognized.
     Liquibase formatted SQL needs nothing: its `--rollback` lines are comments the
     parser already discards. diesel's `down.sql` is recognized wherever it is
     read, but the reader reads one directory level, so a diesel migrations root

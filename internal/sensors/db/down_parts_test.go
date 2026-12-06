@@ -278,3 +278,107 @@ func TestDownParts_UpPartThatAddsNothingIsNotCalledUnread(t *testing.T) {
 		t.Fatalf("the seed file's down section is not declared: %q", res.Note)
 	}
 }
+
+// accountsProbe is a table without a primary key: DB-050 must affirm it. A
+// test that does not see that finding did not audit the statement.
+const accountsProbe = "CREATE TABLE accounts_probe (id INT, owner_id INT);\n"
+
+func hasDB050On(r sdb.Result, table string) bool {
+	for _, f := range r.Res.Findings {
+		if f.ID == "DB-050" && strings.Contains(f.Description, table) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestDownParts_NodePgMigrateProseIsNotAMarker: node-pg-migrate's own
+// expression is a prefix match, so ordinary prose about migrations matched it
+// and silently skipped the rest of an UP file. The recognized form is now the
+// whole-line marker the tool's template writes, and only after that tool's up
+// marker earlier in the same file (ADR 0093). Every file below must audit
+// exactly as before: measured, the DB-050 finding present, no down-part
+// declaration.
+func TestDownParts_NodePgMigrateProseIsNotAMarker(t *testing.T) {
+	cases := []struct {
+		name, dir, file, comment string
+	}{
+		{"irreversible note", "db", "V1__init.sql", "-- Down migration is not supported: this migration is irreversible."},
+		{"plural prose", "db", "V1__init.sql", "-- Down migrations live in a separate folder."},
+		{"upper case with text", "db", "V1__init.sql", "-- DOWN MIGRATION: none"},
+		{"tab-separated whole line, no up marker", "db", "V1__init.sql", "--\tdown\tmigration"},
+		{"whole line, no up marker", "db", "V1__init.sql", "-- Down Migration"},
+		{"golang-migrate up file", "db", "1_init.up.sql", "-- Down migration: see 1_init.down.sql"},
+		{"diesel up.sql", "db/2026-01-01-000000_init", "up.sql", "-- Down migration: see down.sql"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := auditDown(t, downProject(t, c.dir, map[string]string{c.file: c.comment + "\n" + accountsProbe}))
+			if !res.Measured {
+				t.Fatalf("Measured=false — the comment %q opened a down section; note: %q", c.comment, res.Note)
+			}
+			if !hasDB050On(res, "accounts_probe") {
+				t.Fatalf("no DB-050 on accounts_probe — the statement after %q was skipped; note: %q", c.comment, res.Note)
+			}
+			if strings.Contains(res.Note, "did NOT apply") {
+				t.Fatalf("%q was declared as a down part: %q", c.comment, res.Note)
+			}
+		})
+	}
+}
+
+// TestDownParts_UpMarkerEndsDownSectionMidStatement: a down part whose last
+// statement has no terminator must not swallow the next up part. Inside a down
+// section the same tool's up marker ends it even mid-statement: the pending
+// text is one down statement, and what follows is up. dbmate documents several
+// up/down pairs in one file; the goose row shows the rule is not dbmate-only.
+func TestDownParts_UpMarkerEndsDownSectionMidStatement(t *testing.T) {
+	cases := []struct {
+		name, file, up, down string
+	}{
+		{"dbmate", "20260101000000_two.sql", "-- migrate:up", "-- migrate:down"},
+		{"goose", "00001_two.sql", "-- +goose Up", "-- +goose Down"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := c.up + "\nCREATE TABLE two_first (id INT PRIMARY KEY);\n" +
+				c.down + "\nDROP TABLE two_first\n" +
+				c.up + "\nCREATE TABLE two_second (id INT);\n" +
+				c.down + "\nDROP TABLE two_second;\n"
+			res := auditDown(t, downProject(t, "migrations", map[string]string{c.file: src}))
+			if got, want := strings.Join(tableNames(res), ","), "two_first,two_second"; got != want {
+				t.Fatalf("tables = %q, want %q; note: %q", got, want, res.Note)
+			}
+			if !hasDB050On(res, "two_second") {
+				t.Fatalf("no DB-050 on two_second — the second up part was swallowed by the down section; note: %q", res.Note)
+			}
+			for _, want := range []string{
+				"the down section of 1 migration file(s) — 2 statement(s)",
+				"migrations/" + c.file + ":3",
+				"migrations/" + c.file + ":7",
+			} {
+				if !strings.Contains(res.Note, want) {
+					t.Fatalf("note lacks %q: %q", want, res.Note)
+				}
+			}
+		})
+	}
+}
+
+// TestDownParts_DownMarkerMidStatementInUpPartIsNotHonoured is the opposite
+// direction, which does NOT change: a down marker in the middle of an up
+// statement is not a marker, and the whole statement is applied.
+func TestDownParts_DownMarkerMidStatementInUpPartIsNotHonoured(t *testing.T) {
+	src := "-- migrate:up\nCREATE TABLE mid_probe (\n  id INT,\n-- migrate:down\n  label TEXT\n);\n"
+	res := auditDown(t, downProject(t, "migrations", map[string]string{"20260101000000_mid.sql": src}))
+	if got := strings.Join(tableNames(res), ","); got != "mid_probe" {
+		t.Fatalf("tables = %q, want mid_probe; note: %q", got, res.Note)
+	}
+	cols := 0
+	for _, tb := range res.Schema.Tables {
+		cols = len(tb.Columns)
+	}
+	if cols != 2 || !hasDB050On(res, "mid_probe") || strings.Contains(res.Note, "did NOT apply") {
+		t.Fatalf("columns=%d, DB-050=%v, note=%q — a mid-statement down marker was honoured", cols, hasDB050On(res, "mid_probe"), res.Note)
+	}
+}

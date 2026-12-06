@@ -24,9 +24,11 @@ All notable changes to codefit are documented here. The format is based on
   `N.up.sql`. The SQL parser now recognizes, exactly as each tool defines it, down files
   (`{version}_{title}.down.sql`, diesel `down.sql`, Flyway `U<integer>__`) and down
   sections (goose `-- +goose Down`, dbmate `-- migrate:down`, sql-migrate
-  `-- +migrate Down`, node-pg-migrate `-- Down Migration`, tern
-  `---- create above / drop below ----`, each only as a line comment at a statement
-  boundary), and does not apply them. Their statements are counted as deliberately not
+  `-- +migrate Down`, node-pg-migrate `-- Down Migration` as a whole line and only after
+  that tool's up marker in the same file, tern `---- create above / drop below ----`,
+  each only as a line comment at a statement boundary), and does not apply them. A down
+  section ends at the same tool's next up marker even when the down part's last statement
+  has no terminator. Their statements are counted as deliberately not
   applied, and the note of `codefit-scan-db` and of `codefit-scan-all`'s `db` section names
   every skip (*"codefit did NOT apply …"*); a down file is no longer listed as unread.
   Down conventions outside those forms are still applied and are declared in

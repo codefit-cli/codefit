@@ -107,6 +107,10 @@ func split(src []byte, dialect *Dialect) []stmt {
 	// statement carries the state it started in.
 	var downForm db.DownForm
 	downLine := 0
+	// seenUp records which tools' up markers appeared at a statement boundary
+	// so far in this file; downNeedsEarlierUp forms open a section only after
+	// one.
+	seenUp := map[db.DownForm]bool{}
 
 	flush := func(kind termKind) {
 		if t := strings.TrimSpace(buf.String()); t != "" {
@@ -184,16 +188,31 @@ func split(src []byte, dialect *Dialect) []stmt {
 			for i < n && s[i] != '\n' {
 				i++
 			}
-			// A migration tool's up/down marker is a line comment, and it is
-			// honoured only at a statement boundary (ADR 0093, downpart.go).
-			if startLine == 0 {
+			// A migration tool's up/down marker is a line comment (ADR 0093,
+			// downpart.go). A DOWN marker is honoured only at a statement
+			// boundary, so it can never cut an up statement in half. Inside a
+			// down section, the same tool's UP marker ends the section even in
+			// the middle of a statement: a down part whose last statement has
+			// no terminator must not swallow the next up part. The pending text
+			// is flushed as one down statement first (counted, not applied).
+			// Either way the marker is a real line comment as this tokenizer
+			// sees it — strings, block comments and dollar-quoted bodies are
+			// consumed whole by their own cases and never reach this one.
+			if startLine == 0 || downForm != "" {
 				column0, leadingBlank := lineCommentPosition(s, commentStart)
 				if m, ok := matchSectionMarker(s[commentStart:i], column0, leadingBlank); ok {
 					switch {
-					case !m.up && downForm == "":
-						downForm, downLine = m.form, line
+					case m.up && startLine == 0:
+						seenUp[m.form] = true
+						if m.form == downForm {
+							downForm, downLine = "", 0
+						}
 					case m.up && m.form == downForm:
+						flush(termGoBreak)
+						seenUp[m.form] = true
 						downForm, downLine = "", 0
+					case !m.up && startLine == 0 && downForm == "" && (seenUp[m.form] || !downNeedsEarlierUp(m.form)):
+						downForm, downLine = m.form, line
 					}
 				}
 			}
