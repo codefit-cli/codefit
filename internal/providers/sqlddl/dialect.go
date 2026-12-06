@@ -128,6 +128,34 @@ type Dialect struct {
 	// a persistent table is not part of the schema — a silent deletion, the
 	// exact failure this slice exists to end.
 	HashPrefixedTempTables bool
+
+	// The three datums below are the grammar facts a DROP of an index or a
+	// constraint depends on (ADR 0094). Each is a fact about the dialect's
+	// object model, not about spelling, and each is consulted only by the
+	// drop and rename code in drop.go — a project that drops nothing is
+	// reduced identically whatever they say.
+
+	// BareAlterDropIsConstraint: `ALTER TABLE t DROP <name>` without the
+	// COLUMN keyword drops a CONSTRAINT. true ONLY for SQLServer, whose
+	// grammar is `DROP { [CONSTRAINT] [IF EXISTS] name | COLUMN … }`;
+	// PostgreSQL and MySQL read the same words as a column drop
+	// (`DROP [COLUMN] name`).
+	BareAlterDropIsConstraint bool
+
+	// UniqueIndexIsConstraint: a unique index and a UNIQUE constraint are ONE
+	// object — a CREATE UNIQUE INDEX can be dropped by DROP CONSTRAINT, and the
+	// index behind a UNIQUE constraint by DROP INDEX. true ONLY for MySQL,
+	// where a UNIQUE constraint is a unique index. PostgreSQL and T-SQL keep
+	// them apart: DROP CONSTRAINT cannot name an index made by CREATE INDEX,
+	// and DROP INDEX refuses an index a constraint requires.
+	UniqueIndexIsConstraint bool
+
+	// IndexNamesArePerTable: an index name is unique only within its table,
+	// so a DROP INDEX names the table (`ON t`, or T-SQL's backward-compatible
+	// `t.ix`) and is resolved within it. true for MySQL and SQLServer.
+	// PostgreSQL index names are schema-scoped relations: `DROP INDEX s.ix`
+	// is SCHEMA-qualified and names no table.
+	IndexNamesArePerTable bool
 }
 
 // LineComment is one line-comment prefix a dialect recognizes.
@@ -180,6 +208,10 @@ func Postgres() Dialect {
 		RoutineBodyEndsAtBatchSeparator: false,
 		PartitionSchemeOnClause:         false,
 		HashPrefixedTempTables:          false,
+
+		BareAlterDropIsConstraint: false,
+		UniqueIndexIsConstraint:   false,
+		IndexNamesArePerTable:     false,
 	}
 }
 
@@ -210,6 +242,10 @@ func MySQL() Dialect {
 		RoutineBodyEndsAtBatchSeparator: false,
 		PartitionSchemeOnClause:         false,
 		HashPrefixedTempTables:          false,
+
+		BareAlterDropIsConstraint: false,
+		UniqueIndexIsConstraint:   true,
+		IndexNamesArePerTable:     true,
 	}
 }
 
@@ -240,5 +276,9 @@ func SQLServer() Dialect {
 		RoutineBodyEndsAtBatchSeparator: true,
 		PartitionSchemeOnClause:         true,
 		HashPrefixedTempTables:          true,
+
+		BareAlterDropIsConstraint: true,
+		UniqueIndexIsConstraint:   false,
+		IndexNamesArePerTable:     true,
 	}
 }

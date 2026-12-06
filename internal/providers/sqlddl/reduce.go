@@ -87,6 +87,19 @@ type builder struct {
 	// downParts records, in source order, every migration down part ParseSchema
 	// recognized and did not apply (ADR 0093, downpart.go).
 	downParts []db.DownPart
+
+	// names is the reducer-internal NAME bookkeeping of every table's indexes
+	// and constraints (ADR 0094, drop.go), keyed by the table OBJECT rather
+	// than its name, so a table rename the model does not follow can never
+	// attach one table's names to another. No model surface is added for it:
+	// the neutral model stays name-free and every existing output unchanged.
+	names map[*db.Table]*tableNames
+
+	// renamed maps a table name a rename introduced to the tables the model
+	// still holds under their older name (ADR 0094, drop.go). It is consulted
+	// only by a DROP of an index or a constraint, so a project that drops
+	// nothing is reduced exactly as before.
+	renamed map[string][]*db.Table
 }
 
 func newBuilder(dialect *Dialect) *builder {
@@ -98,6 +111,8 @@ func newBuilder(dialect *Dialect) *builder {
 		partSchemeFunc:    map[string]string{},
 		partFuncStrategy:  map[string]string{},
 		sources:           map[string]db.SourceStatements{},
+		names:             map[*db.Table]*tableNames{},
+		renamed:           map[string][]*db.Table{},
 	}
 }
 
@@ -549,6 +564,21 @@ func (b *builder) apply(file string, st stmt) bool {
 		b.trigs = append(b.trigs, trig)
 	case reDropTable.MatchString(st.text):
 		b.dropTable(normalizeName(reDropTable.FindStringSubmatch(st.text)[1]))
+	case reDropIndex.MatchString(st.text):
+		// A standalone DROP INDEX. It used to reach default: and vanish, so
+		// the model kept an index the database no longer had (ADR 0094).
+		b.applyDropIndex(file, st)
+	case reAlterIndexRename.MatchString(st.text):
+		b.applyAlterIndexRename(st)
+	case reAlterIndexRenameHead.MatchString(st.text):
+		// An ALTER INDEX … RENAME whose names the precise form cannot read
+		// (a quoted name with a space, say): no recorded name can be trusted
+		// to still be the right one, so every one is forgotten (ADR 0094).
+		b.forgetAllNames()
+	case reRenameTable.MatchString(st.text):
+		b.applyRenameTable(st)
+	case reSpRename.MatchString(st.text):
+		b.applySpRename(st)
 	case reIndexShapedHead.MatchString(st.text):
 		// A genuinely UNRECOGNIZED CREATE INDEX form: it announces itself as
 		// a CREATE INDEX statement but neither reCreateIndex nor
@@ -738,9 +768,11 @@ func (b *builder) isKnownNonTable(name string) bool {
 }
 
 func (b *builder) dropTable(name string) {
-	if _, ok := b.tables[name]; !ok {
+	t, ok := b.tables[name]
+	if !ok {
 		return
 	}
+	delete(b.names, t)
 	delete(b.tables, name)
 	kept := b.order[:0]
 	for _, n := range b.order {
@@ -1267,11 +1299,12 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 	kw := leadingKeyword(item)
 	switch {
 	case kw == "CONSTRAINT":
-		b.applyTableConstraint(t, stripConstraintName(item), pos)
+		name, body := constraintName(item)
+		b.applyTableConstraint(t, body, name, pos)
 	case strings.HasPrefix(up, "PRIMARY KEY"), strings.HasPrefix(up, "UNIQUE"),
 		strings.HasPrefix(up, "FOREIGN KEY"), strings.HasPrefix(up, "CHECK"),
 		strings.HasPrefix(up, "EXCLUDE"), strings.HasPrefix(up, "PARTITION"):
-		b.applyTableConstraint(t, item, pos)
+		b.applyTableConstraint(t, item, "", pos)
 	case (kw == "KEY" || kw == "INDEX" || kw == "FULLTEXT" || kw == "SPATIAL") && b.isInlineKeyIndexForm(item):
 		// MySQL inline secondary-index shorthand: KEY name (cols), INDEX name
 		// (cols), FULLTEXT KEY/INDEX (cols), SPATIAL KEY/INDEX (cols) — a
@@ -1291,7 +1324,7 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 		// words) is unambiguous: quoting is canonicalized to a leading '"' by
 		// split() before reduce.go ever sees it, so it never matches this bare,
 		// unquoted leadingKeyword check either way.
-		b.applyTableConstraint(t, item, pos)
+		b.applyTableConstraint(t, item, "", pos)
 	default:
 		b.applyColumn(t, item, pos)
 	}
@@ -1624,7 +1657,7 @@ func leadingKeyword(s string) string {
 // reads as "this table declares no primary key", so it would AFFIRM an
 // absence over DDL the reducer merely failed to read: the very class of false
 // affirmation the completeness contract exists to prevent.
-func (b *builder) applyTableConstraint(t *db.Table, c string, pos db.Pos) {
+func (b *builder) applyTableConstraint(t *db.Table, c, name string, pos db.Pos) {
 	up := strings.ToUpper(strings.TrimSpace(c))
 	kw := leadingKeyword(c)
 	switch {
@@ -1635,6 +1668,7 @@ func (b *builder) applyTableConstraint(t *db.Table, c string, pos db.Pos) {
 			return
 		}
 		t.PrimaryKey = cols
+		b.recordPK(t, name)
 	case strings.HasPrefix(up, "UNIQUE"):
 		cols := parenCols(c)
 		if len(cols) == 0 {
@@ -1642,6 +1676,7 @@ func (b *builder) applyTableConstraint(t *db.Table, c string, pos db.Pos) {
 			return
 		}
 		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: cols, Unique: true, Method: indexMethodOutsideParens(c)})
+		b.recordIndex(t, bodyIndexName(name, c), originConstraint)
 	case strings.HasPrefix(up, "FOREIGN KEY"):
 		fk, ok := parseForeignKey(c, pos)
 		if !ok {
@@ -1649,6 +1684,10 @@ func (b *builder) applyTableConstraint(t *db.Table, c string, pos db.Pos) {
 			return
 		}
 		t.ForeignKeys = append(t.ForeignKeys, fk)
+		// Only a CONSTRAINT name names the foreign key: MySQL's own
+		// `FOREIGN KEY <index_name> (…)` names its INDEX, and whether that
+		// name also became the constraint's depends on the server version.
+		b.recordFK(t, name)
 	case kw == "KEY" || kw == "INDEX" || kw == "FULLTEXT" || kw == "SPATIAL":
 		// MySQL inline KEY/INDEX/FULLTEXT KEY/SPATIAL KEY shorthand (task
 		// I4b) — recorded as a plain (non-unique) index by its base columns.
@@ -1663,11 +1702,18 @@ func (b *builder) applyTableConstraint(t *db.Table, c string, pos db.Pos) {
 			return
 		}
 		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: cols, Unique: false, Method: indexMethodOutsideParens(c)})
+		b.recordIndex(t, bodyIndexName(name, c), originIndex)
 	case kw == "CHECK" || kw == "EXCLUDE" || kw == "PARTITION":
 		// Declared, RECOGNIZED skips (ADR 0018) — known not to be a
 		// key/index/column, so this is NOT incompleteness. Recording these
 		// would mute DB-050 across virtually every real PostgreSQL schema
 		// (N2, design §2/§3c) — CHECK constraints are commonplace.
+		//
+		// A NAMED CHECK or EXCLUDE is still a constraint a later DROP
+		// CONSTRAINT can name, so its name is kept (ADR 0094): without it,
+		// dropping a named CHECK would mark its table for nothing. PARTITION
+		// is never written with a CONSTRAINT name, so name is "" there.
+		b.recordOther(t, name)
 	default:
 		// A genuinely UNRECOGNIZED table constraint form — the dispatch does
 		// not know what this declares, so it cannot rule out a key/index (D2
@@ -1700,12 +1746,17 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 	upMods := strings.ToUpper(maskNonTopLevel(mods))
 	col.Nullable = !strings.Contains(upMods, "NOT NULL") && !strings.Contains(upMods, "PRIMARY KEY")
 	t.Columns = append(t.Columns, col)
+	// The column's own `CONSTRAINT <name> <kind>` clauses, so a later DROP
+	// CONSTRAINT can name the object each one declares (ADR 0094).
+	inline := inlineConstraintNames(mods)
 
 	if strings.Contains(upMods, "PRIMARY KEY") {
 		t.PrimaryKey = append(t.PrimaryKey, col.Name)
+		b.recordPK(t, inline.pk)
 	}
 	if containsWord(upMods, "UNIQUE") {
 		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: []string{col.Name}, Unique: true})
+		b.recordIndex(t, inline.unique, originConstraint)
 	}
 	// REFERENCES needs the ORIGINAL text (its referenced columns live inside
 	// the parens the mask blanks), so the mask is used only to require that the
@@ -1715,6 +1766,10 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 			Pos: pos, Columns: []string{col.Name},
 			RefTable: normalizeName(mods[m[2]:m[3]]), RefColumns: splitIdents(mods[m[4]:m[5]]),
 		})
+		b.recordFK(t, inline.fk)
+	}
+	for _, other := range inline.others {
+		b.recordOther(t, other)
 	}
 }
 
@@ -1782,6 +1837,11 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 	// dispatched as its own action exactly as before, so no dialect that
 	// repeats the verb per action is affected.
 	inAddList := false
+	// inDropConstraintList is the same idea for T-SQL's DROP list (ADR 0094):
+	// "DROP [CONSTRAINT] [IF EXISTS] a, b" is ONE drop taking a list of
+	// constraint names. Only a part that is a bare name (optionally after
+	// IF EXISTS) continues it; any other part ends it.
+	inDropConstraintList := false
 	// allSatisfied / parts implement the census's PER-STATEMENT accounting rule
 	// over a per-PART dispatch. applyAlterAdd and applyAlterAction run once per
 	// comma-separated part, but "ALTER TABLE t ADD COLUMN IF NOT EXISTS a, DROP
@@ -1790,7 +1850,7 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 	// statement is accounted only when EVERY part was satisfied, and only when
 	// there was at least one part (an empty action list is not a no-op codefit
 	// proved, it is a statement it could not decompose).
-	allSatisfied, parts := true, 0
+	allSatisfied, anyDrop, parts := true, false, 0
 	for i, p := range splitTopLevelParts(m[2]) {
 		// p.textOff(), never p.off — same comma-boundary correction as the
 		// CREATE TABLE body loop (ADR 0045). It is invisible on pg_dump output,
@@ -1805,20 +1865,36 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 			act = trimWithCheckPrefix(act)
 		}
 		parts++
-		var satisfied bool
+		outcome := partChanges
 		switch {
 		case leadingKeyword(act) == "ADD":
 			inAddList = true
-			satisfied = b.applyAlterAdd(t, strings.TrimSpace(act[len("ADD"):]), pos)
+			if b.applyAlterAdd(t, strings.TrimSpace(act[len("ADD"):]), pos) {
+				outcome = partAlreadySatisfied
+			}
 		case inAddList && isAddListContinuation(act):
-			satisfied = b.applyAlterAdd(t, act, pos)
+			if b.applyAlterAdd(t, act, pos) {
+				outcome = partAlreadySatisfied
+			}
+		case inDropConstraintList && isDropConstraintListContinuation(act):
+			outcome = b.dropConstraint(t, act, act, pos)
 		default:
 			inAddList = false
-			satisfied = b.applyAlterAction(t, act, pos)
+			inDropConstraintList = b.dialect.BareAlterDropIsConstraint && leadingKeyword(act) == "DROP" &&
+				leadingKeyword(afterLeadingKeyword(act)) != "COLUMN" && b.isIndexOrConstraintDrop(afterLeadingKeyword(act))
+			outcome = b.applyAlterAction(t, act, pos)
 		}
-		allSatisfied = allSatisfied && satisfied
+		allSatisfied = allSatisfied && outcome != partChanges
+		anyDrop = anyDrop || outcome == partDropResolved
 	}
-	if parts > 0 && allSatisfied {
+	switch {
+	case parts == 0 || !allSatisfied:
+	case anyDrop:
+		// Every part is explained and at least one is a resolved DROP of an
+		// index or a constraint (ADR 0094): it removed exactly what it named,
+		// or provably named nothing, and a removal leaves no position.
+		b.account(file, db.OutcomeDropResolved)
+	default:
 		b.account(file, db.OutcomeAlreadySatisfied)
 	}
 }
@@ -1886,16 +1962,17 @@ func (b *builder) applyAlterAdd(t *db.Table, item string, pos db.Pos) bool {
 	kw := leadingKeyword(item)
 	switch {
 	case kw == "CONSTRAINT":
-		b.applyTableConstraint(t, stripConstraintName(item), pos)
+		name, body := constraintName(item)
+		b.applyTableConstraint(t, body, name, pos)
 	case kw == "PRIMARY" || kw == "UNIQUE" || kw == "FOREIGN" || kw == "CHECK" || kw == "EXCLUDE":
-		b.applyTableConstraint(t, item, pos)
+		b.applyTableConstraint(t, item, "", pos)
 	case (kw == "KEY" || kw == "INDEX" || kw == "FULLTEXT" || kw == "SPATIAL") && b.isInlineKeyIndexForm(item):
 		// ADD KEY idx (cols) / ADD INDEX idx (cols) / ADD FULLTEXT KEY (cols) /
 		// ADD SPATIAL KEY (cols) — MySQL's secondary-index shorthand via ALTER
 		// TABLE. Same TypeMap-driven discriminator as applyTableItem's inline
 		// case: without it, a column legitimately named key/index would be
 		// misread as an index (Unit I rework, C2).
-		b.applyTableConstraint(t, item, pos)
+		b.applyTableConstraint(t, item, "", pos)
 	default:
 		rest := trimPrefixFold(item, "COLUMN")
 		rest = trimPrefixFold(rest, "IF NOT EXISTS")
@@ -1937,13 +2014,21 @@ func isAlterActionRecognizedSkip(up string) bool {
 // applyAlterAction dispatches ONE non-ADD ALTER TABLE action. ADD actions and
 // their comma-continuation items are routed by applyAlterTable to
 // applyAlterAdd before reaching here.
-// It returns whether this action left the model ALREADY SATISFIED — which no
-// non-ADD action ever does, so it is always false. The signature exists to make
-// applyAlterTable's per-statement AND total over its parts: a statement is
-// accounted only when EVERY part reports satisfied, and a DROP COLUMN sharing a
+// It returns what this action did for the census. No non-ADD action ever leaves
+// the model ALREADY SATISFIED; the one positive outcome it can report is a DROP
+// of an index or a constraint that was resolved (ADR 0094). The return exists
+// to make applyAlterTable's per-statement AND total over its parts: a statement
+// is accounted only when EVERY part is explained, and a DROP COLUMN sharing a
 // statement with an idempotent ADD is exactly the case that must not be.
 //
-// The RECOGNIZED-SKIP branch deliberately returns false too, and that is the
+// DROP is routed by KEYWORD, never again by reading a keyword as a column name
+// (ADR 0094): `DROP CONSTRAINT x` used to look for a column called CONSTRAINT.
+// A DROP whose next word is not an index or constraint keyword is the column
+// drop it always was, on exactly the same predicate as before. ALTER COLUMN …
+// DROP DEFAULT | NOT NULL | IDENTITY | EXPRESSION starts with ALTER, not DROP,
+// and stays the recognized skip it is: it removes no index or constraint.
+//
+// The RECOGNIZED-SKIP branch deliberately returns partChanges too, and that is the
 // declared residual of this whole change: ALTER COLUMN … TYPE, RENAME, OWNER TO
 // and ENABLE are understood, model nothing, and still leave their file under the
 // blindness reason when they are all it contains. For ALTER COLUMN … TYPE and
@@ -1951,9 +2036,11 @@ func isAlterActionRecognizedSkip(up string) bool {
 // so codefit really is blind to it. For OWNER TO / ENABLE it is an over-report,
 // accepted here and closable later by giving db.StatementOutcome one more member
 // — which is why that vocabulary is a closed enum rather than a bool.
-func (b *builder) applyAlterAction(t *db.Table, act string, pos db.Pos) bool {
+func (b *builder) applyAlterAction(t *db.Table, act string, pos db.Pos) partOutcome {
 	up := strings.ToUpper(act)
 	switch {
+	case leadingKeyword(act) == "DROP" && b.isIndexOrConstraintDrop(afterLeadingKeyword(act)):
+		return b.applyAlterDrop(t, afterLeadingKeyword(act), act, pos)
 	case strings.HasPrefix(up, "DROP COLUMN"), strings.HasPrefix(up, "DROP "):
 		rest := strings.TrimSpace(act[len("DROP"):])
 		rest = trimPrefixFold(rest, "COLUMN")
@@ -1964,13 +2051,20 @@ func (b *builder) applyAlterAction(t *db.Table, act string, pos db.Pos) bool {
 		// ALTER COLUMN / RENAME / OWNER / ENABLE / DISABLE / CLUSTER / SET /
 		// RESET / VALIDATE / NO … — declared, RECOGNIZED skips (N2): known
 		// not to declare a key/index/column, so this is NOT incompleteness.
+		//
+		// A RENAME still has to keep the drop bookkeeping sound (ADR 0094):
+		// it carries a recorded index or constraint name along, or remembers
+		// a table's new name. Neither touches the model.
+		if leadingKeyword(act) == "RENAME" {
+			b.applyAlterRename(t, act)
+		}
 	default:
 		// A genuinely UNRECOGNIZED alter action — the dispatch does not know
 		// what this declares, so it cannot rule out a key/index (D2 site 5,
 		// design §2).
 		t.MarkUnproven(db.ReasonUnreducedTableStatement, act, pos)
 	}
-	return false
+	return partChanges
 }
 
 // isConstraintCheckToggle reports whether an ALTER TABLE action is T-SQL's
@@ -2178,6 +2272,7 @@ func (b *builder) applyCreateIndex(file string, st stmt) {
 		Unique:  unique,
 		Method:  strings.ToLower(strings.TrimSpace(method)),
 	})
+	b.recordIndex(t, name, originIndex)
 }
 
 // applyCreateColumnstoreIndex handles T-SQL's CREATE [CLUSTERED] COLUMNSTORE
@@ -2210,6 +2305,7 @@ func (b *builder) applyCreateColumnstoreIndex(file string, st stmt) {
 		t.MarkUnproven(db.ReasonTableNeverDeclared, st.text, db.Pos{File: file, Line: st.line})
 	}
 	t.Indexes = append(t.Indexes, db.Index{Pos: db.Pos{File: file, Line: st.line}, Method: "columnstore"})
+	b.recordIndex(t, name, originIndex)
 }
 
 // --- small parse helpers ---
