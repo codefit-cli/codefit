@@ -3,6 +3,8 @@ package sqlddl
 import (
 	"regexp"
 	"strings"
+
+	"github.com/codefit-cli/codefit/internal/core/db"
 )
 
 // stmt is one top-level SQL statement with the 1-based line it starts on.
@@ -29,6 +31,13 @@ type stmt struct {
 	// does not prove the statement's tail is intact (see routineBody in
 	// reduce.go for why counting bare string literals here would be unsafe).
 	quotedBlockSeen bool
+
+	// downForm is non-empty when this statement sits in a migration's DOWN
+	// section (ADR 0093, downpart.go): it started after a recognized down
+	// marker and before that tool's next up marker. downLine is that marker's
+	// line. ParseSchema does not apply such a statement; it counts it.
+	downForm db.DownForm
+	downLine int
 }
 
 // termKind is the mechanism that flushed a stmt — the tokenizer-state fact
@@ -91,9 +100,24 @@ func split(src []byte, dialect *Dialect) []stmt {
 	headDecided := false
 	routineHead := false
 
+	// downForm/downLine (ADR 0093): the down section the scan is in, if any.
+	// It only ever changes at a statement BOUNDARY (startLine == 0), from a
+	// line comment — never inside a string, a block comment or a dollar-quoted
+	// body, which are consumed whole by their own cases below — so every
+	// statement carries the state it started in.
+	var downForm db.DownForm
+	downLine := 0
+	// seenUp records which tools' up markers appeared at a statement boundary
+	// so far in this file; downNeedsEarlierUp forms open a section only after
+	// one.
+	seenUp := map[db.DownForm]bool{}
+
 	flush := func(kind termKind) {
 		if t := strings.TrimSpace(buf.String()); t != "" {
-			out = append(out, stmt{text: t, line: startLine, term: kind, quotedBlockSeen: quotedSeen})
+			out = append(out, stmt{
+				text: t, line: startLine, term: kind, quotedBlockSeen: quotedSeen,
+				downForm: downForm, downLine: downLine,
+			})
 		}
 		buf.Reset()
 		startLine = 0
@@ -160,8 +184,37 @@ func split(src []byte, dialect *Dialect) []stmt {
 		switch {
 		case matchLineComment(s, i, dialect.LineComments) > 0:
 			// line comment: skip to newline (not added to the statement)
+			commentStart := i
 			for i < n && s[i] != '\n' {
 				i++
+			}
+			// A migration tool's up/down marker is a line comment (ADR 0093,
+			// downpart.go). A DOWN marker is honoured only at a statement
+			// boundary, so it can never cut an up statement in half. Inside a
+			// down section, the same tool's UP marker ends the section even in
+			// the middle of a statement: a down part whose last statement has
+			// no terminator must not swallow the next up part. The pending text
+			// is flushed as one down statement first (counted, not applied).
+			// Either way the marker is a real line comment as this tokenizer
+			// sees it — strings, block comments and dollar-quoted bodies are
+			// consumed whole by their own cases and never reach this one.
+			if startLine == 0 || downForm != "" {
+				column0, leadingBlank := lineCommentPosition(s, commentStart)
+				if m, ok := matchSectionMarker(s[commentStart:i], column0, leadingBlank); ok {
+					switch {
+					case m.up && startLine == 0:
+						seenUp[m.form] = true
+						if m.form == downForm {
+							downForm, downLine = "", 0
+						}
+					case m.up && m.form == downForm:
+						flush(termGoBreak)
+						seenUp[m.form] = true
+						downForm, downLine = "", 0
+					case !m.up && startLine == 0 && downForm == "" && (seenUp[m.form] || !downNeedsEarlierUp(m.form)):
+						downForm, downLine = m.form, line
+					}
+				}
 			}
 		case c == '/' && i+1 < n && s[i+1] == '*':
 			// block comment (universal, not a dialect field)

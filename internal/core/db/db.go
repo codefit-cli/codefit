@@ -68,7 +68,71 @@ type Schema struct {
 	// Keyed by the same source path the parser stamps into every Pos.File, so the
 	// two are directly comparable.
 	Sources map[string]SourceStatements
+
+	// DownParts records every DOWN part of a migration the parser recognized and
+	// deliberately did NOT apply (ADR 0093): a whole file that is a down part by
+	// name, or the down section of a file, from its marker on. The schema this
+	// model carries is the result of the UP parts only — a down part reverses
+	// its up part, and applying it would drop from the audit the very schema the
+	// up part creates.
+	//
+	// It is a declaration channel, not a contribution: a DownPart's position is
+	// deliberately NOT a trace of the file in the model, so a configured path
+	// whose only files are down parts still contributes nothing and the scan is
+	// still not a measurement. The skipped statements are ALSO counted in
+	// Sources under OutcomeNotAppliedDownPart, so they are accounted for rather
+	// than lost; this field is what lets the consumer NAME them.
+	//
+	// The omitempty tag keeps the serialized model of a project with no down
+	// part byte-identical to what it was before this field existed.
+	DownParts []DownPart `json:",omitempty"`
 }
+
+// DownPart is one migration down part the parser recognized and did not apply.
+type DownPart struct {
+	// Pos.File is the source path. For a section, Pos.Line is the 1-based line
+	// of its down marker; for a whole file it is 0, because the whole file is
+	// the down part and no line in it is "where the down part starts".
+	Pos Pos
+	// WholeFile is true when the file is a down part by NAME and none of it was
+	// applied; false when only a section of the file, from its marker on, was.
+	WholeFile bool
+	// Form is the recognized convention, from this package's closed DownForm
+	// vocabulary.
+	Form DownForm
+	// Statements is how many statements the parser met in the part and did not
+	// apply. Zero is possible for a whole file (a comment-only down file); a
+	// section with no statement is not recorded, because nothing was skipped.
+	Statements int
+}
+
+// DownForm is the CLOSED vocabulary of the down-part conventions the parser
+// recognizes (ADR 0093). Each value names the migration tool and the exact form,
+// so the reader of a note can check the decision against their own files.
+// Anything that does not match one of these exactly is applied as before.
+type DownForm string
+
+const (
+	// DownFormDotDownSQL: a file whose name ends in `.down.sql` (golang-migrate,
+	// sqlx).
+	DownFormDotDownSQL DownForm = "golang-migrate/sqlx `.down.sql` file"
+	// DownFormDieselDownSQL: a file named exactly `down.sql` (diesel's
+	// per-migration directory).
+	DownFormDieselDownSQL DownForm = "diesel `down.sql` file"
+	// DownFormFlywayUndo: a Flyway undo file, `U<version>__<description>.sql`,
+	// with the same integer version grammar the reader orders `V` files by.
+	DownFormFlywayUndo DownForm = "Flyway undo `U<version>__` file"
+	// DownFormGoose: a goose `-- +goose Down` section.
+	DownFormGoose DownForm = "goose `-- +goose Down` section"
+	// DownFormDbmate: a dbmate `-- migrate:down` section.
+	DownFormDbmate DownForm = "dbmate `-- migrate:down` section"
+	// DownFormSQLMigrate: a sql-migrate `-- +migrate Down` section.
+	DownFormSQLMigrate DownForm = "sql-migrate `-- +migrate Down` section"
+	// DownFormNodePgMigrate: a node-pg-migrate `-- Down Migration` section.
+	DownFormNodePgMigrate DownForm = "node-pg-migrate `-- Down Migration` section"
+	// DownFormTern: a tern `---- create above / drop below ----` section.
+	DownFormTern DownForm = "tern `---- create above / drop below ----` section"
+)
 
 // StatementOutcome is the CLOSED vocabulary of the POSITIVE reasons a statement
 // the parser fully understood added nothing to the schema (ADR 0034 §2.8's
@@ -96,6 +160,12 @@ const (
 	// schema at all — data or permissions (INSERT/UPDATE/DELETE/MERGE/
 	// TRUNCATE/GRANT/REVOKE). There was no structure in it to read.
 	OutcomeDeclaresNoSchema StatementOutcome = "declares-no-schema"
+	// OutcomeNotAppliedDownPart: the statement belongs to a migration's DOWN
+	// part — a down file or the down section of a file (ADR 0093) — and was
+	// deliberately not applied, because the audited schema is the result of the
+	// up parts only. It was read and recognized as a down part; it is accounted
+	// for, not lost, and Schema.DownParts names where it was.
+	OutcomeNotAppliedDownPart StatementOutcome = "not-applied-down-part"
 )
 
 // SourceStatements is one source file's statement census.

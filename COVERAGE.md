@@ -195,7 +195,9 @@ so a blind spot is *declared and known*, never silent (PRD §10).
   form. Pinned by `TestShapeCensus`.
 - **Table without a primary key (DB-050).** [id: DB-050] A model with no `@id`/`@@id`, read from
   the configured schema — a Prisma `schema.prisma` **or** a directory of SQL-DDL
-  (Flyway) migrations reconstructed to their final state (`database.schema_paths`).
+  (Flyway) migrations reconstructed to their final state from their up parts — a
+  recognized migration down part is not applied, see `db.migration-down-parts`
+  (`database.schema_paths`).
   A table with no primary key is structurally undeniable, so it is **affirmed** —
   but **only over a table whose structure the parser could PROVE complete**
   (`db.Table.Complete`, ADR 0034, `db-model-completeness-contract`). When one or
@@ -2160,6 +2162,73 @@ exists to prevent — so they get their own answer
   binds a **single dialect per project** at construction (a project mixing
   dialects is not supported). A project mixing `.prisma` and `.sql` schema
   inputs is likewise out of scope.
+- **Migration down parts (ADR 0093).** [id: db.migration-down-parts] The schema
+  codefit audits is reconstructed from the **up** parts of migrations only. A down
+  part reverses its up part — it drops what the up part created — so replaying it
+  with everything else removed that schema from the audit: a goose, dbmate or
+  sql-migrate single-file migration, or a Flyway `V1__` + `U1__` pair, used to
+  reconstruct to zero tables, the scan was not measured, and the note claimed
+  codefit had recognized nothing in a file whose every statement it had parsed
+  (golang-migrate pairs came out right only because `N.down.sql` sorts before
+  `N.up.sql`).
+  - **Recognized and not applied** — each form exactly as its tool's own source or
+    documentation defines it:
+    - down **files** by name: `{version}_{title}.down.sql` (golang-migrate, sqlx;
+      the `.sql` extension case-insensitively, the direction word exactly); a file
+      named exactly `down.sql` (diesel's per-migration directory); a Flyway undo
+      file `U<version>__` with the same **integer** version grammar the reader
+      orders `V` files by;
+    - down **sections**, from the marker to the same tool's next up marker or the
+      end of the file: goose `-- +goose Down` (column 0, direction
+      case-insensitive), dbmate `-- migrate:down` (column 0, case-sensitive,
+      followed by whitespace or end of line), sql-migrate `-- +migrate Down`
+      (exact prefix, case-sensitive), node-pg-migrate `-- Down Migration` in a
+      **narrowed** form (below), tern `---- create above / drop below ----` at the
+      start of a line.
+    - node-pg-migrate, narrowed: the **whole line** is the marker the tool's
+      template writes — `--`, optional spaces or dashes, the direction word,
+      whitespace, `migration`, optional trailing whitespace — case-insensitive,
+      leading whitespace allowed; and a down marker counts only after the same
+      tool's `-- Up Migration` earlier in the same file. The tool's own expression
+      is a prefix match that also matches ordinary prose (*"-- Down migration is
+      not supported: …"*), which used to skip the rest of an up file; closing that
+      blindness outranks covering every spelling the tool accepts.
+    A **down** marker is honoured **only** as a line comment at a statement
+    boundary — never inside a string, a block comment, a dollar-quoted body or the
+    middle of a statement. Only the same tool's **up** marker ends a section, and
+    inside a down section it does so even in the middle of a statement: a down
+    part whose last statement has no terminator is flushed there as one down
+    statement, so it cannot swallow the next up part.
+  - **How a skip is accounted.** The skipped statements are counted in the
+    per-file statement census as deliberately not applied
+    (`not-applied-down-part`), never as lost, and the note of `codefit-scan-db`
+    and of `codefit-scan-all`'s `db` section declares them — *"codefit did NOT
+    apply N migration file(s) that are down parts by name: …"* and *"codefit did
+    NOT apply the down section of N migration file(s) — M statement(s), from the
+    down marker on: file:line (form)"* — so a deliberate skip reads differently
+    from a file codefit could not read. A down file is never listed as unread; a
+    path whose **only** files are down parts contributes nothing and the scan is
+    not measured, with the declaration in its note. A project with no down part
+    gets a byte-identical result.
+  - **Not recognized, so still applied as before** (a down part there still drops
+    the up part's schema): a Flyway undo file with a dotted version (`U1.1__` —
+    the same limit as `V1.1__`); a configured undo prefix or separator other than
+    `U` and `__`; a tern separator anywhere other than the start of its own line
+    (tern itself splits on it anywhere in the body); a node-pg-migrate marker line
+    with anything after `migration`, or a node-pg-migrate down marker with no up
+    marker before it in the same file; a down marker in any other spelling or
+    position than the ones above; any other tool's convention. Under the **MySQL**
+    dialect `--` opens a comment only when whitespace follows it (MySQL's own
+    rule), so a marker written with `--` directly followed by a non-space —
+    goose's `--+goose Down`, node-pg-migrate's `---- Down Migration`, tern's
+    separator — is statement text there and is not recognized.
+    Liquibase formatted SQL needs nothing: its `--rollback` lines are comments the
+    parser already discards. diesel's `down.sql` is recognized wherever it is
+    read, but the reader reads one directory level, so a diesel migrations root
+    resolves to no file unless each migration directory is configured.
+  - **Not changed by this:** the order files are read in, and how a `DROP` in an
+    up migration is reduced — a file whose every object a **later** up migration
+    drops is still reported as having contributed nothing.
 
 ## Dependency CVEs (OSV.dev)
 

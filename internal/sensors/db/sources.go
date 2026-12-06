@@ -135,7 +135,12 @@ var flywayVersion = regexp.MustCompile(`^V(\d+)__`)
 // flywayOrderedSQL lists the *.sql files of dir ordered by Flyway version. Files
 // named V<n>__*.sql sort by the integer <n>; DECLARED LIMIT — versions with dots
 // (V1.1) do NOT match and fall to the non-versioned bucket (lexical order, after
-// all versioned files). Flyway R (repeatable) / U (undo) prefixes are out of scope.
+// all versioned files). Flyway R (repeatable) files have no ordering rule here:
+// they land in that lexical bucket and are applied. Flyway U (undo) files land
+// there too and ARE read, but they are not APPLIED: the SQL parser recognizes
+// them as migration down parts, counts their statements, and the scan note
+// declares them (ADR 0093) — as it does golang-migrate/sqlx `.down.sql` files
+// and diesel `down.sql`. Selection and order here are unchanged by that.
 //
 // DECLARED LIMIT — this listing is ONE LEVEL DEEP. A directory whose .sql files
 // sit in a subdirectory resolves to zero files, and that is now SAID rather than
