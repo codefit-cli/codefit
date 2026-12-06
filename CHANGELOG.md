@@ -15,6 +15,24 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **A migration's down part is no longer applied to the audited schema.** The DB sensor
+  replayed every statement of every `.sql` file, so the down part of a migration dropped
+  what its up part created. A goose, dbmate or sql-migrate single-file migration, or a
+  Flyway `V1__` + `U1__` pair, reconstructed to zero tables, the scan was not measured, and
+  the note said codefit had recognized nothing in a file whose every statement it had
+  parsed. golang-migrate pairs came out right only because `N.down.sql` sorts before
+  `N.up.sql`. The SQL parser now recognizes, exactly as each tool defines it, down files
+  (`{version}_{title}.down.sql`, diesel `down.sql`, Flyway `U<integer>__`) and down
+  sections (goose `-- +goose Down`, dbmate `-- migrate:down`, sql-migrate
+  `-- +migrate Down`, node-pg-migrate `-- Down Migration`, tern
+  `---- create above / drop below ----`, each only as a line comment at a statement
+  boundary), and does not apply them. Their statements are counted as deliberately not
+  applied, and the note of `codefit-scan-db` and of `codefit-scan-all`'s `db` section names
+  every skip (*"codefit did NOT apply …"*); a down file is no longer listed as unread.
+  Down conventions outside those forms are still applied and are declared in
+  `COVERAGE.md` (`db.migration-down-parts`, a new `not_covered` entry in
+  `codefit-coverage`). A project with no down part gets a byte-identical result.
+  ([ADR 0093](docs/decisions/0093-the-audited-schema-is-the-up-parts-of-migrations.md))
 - **`codefit-coverage` for Go no longer says the best-practice rules are checked.** The
   answer for Go is derived from the provider's declared capability, and it served each
   declared practices rule (`PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`) as

@@ -111,7 +111,8 @@ the full per-language, per-dimension breakdown.
 - **MCP stdio server** (official MCP Go SDK), single static binary, `CGO_ENABLED=0`.
 - **Database-dimension auditing** — a neutral schema model with two schema parsers,
   **Prisma** (`schema.prisma`) and **SQL-DDL** (Flyway migrations, reconstructed
-  incrementally), the latter supporting **PostgreSQL, MySQL, and SQL Server (T-SQL)**
+  incrementally from their **up** parts — a recognized migration down part is not
+  applied and the scan note names it), the latter supporting **PostgreSQL, MySQL, and SQL Server (T-SQL)**
   dialects selected by `database.type` in `.codefit.yaml` (`postgresql` | `mysql` |
   `sqlserver`; `sqlite` returns an explicit "not supported yet" note). It audits, all
   dialect-agnostic over the neutral schema: the schema's **structural quality** (keys,
@@ -205,6 +206,15 @@ Concretely, on `main` — so you know exactly what to expect without reading
     schema_paths:
       - db/migrations
   ```
+
+  The schema is reconstructed from the **up** parts of the migrations. A recognized
+  migration down part — a goose `-- +goose Down`, dbmate `-- migrate:down`,
+  sql-migrate `-- +migrate Down`, node-pg-migrate `-- Down Migration` or tern
+  `---- create above / drop below ----` section, a golang-migrate/sqlx `.down.sql` or
+  diesel `down.sql` file, a Flyway `U<n>__` undo file — is read and counted but not
+  applied, because applying it would drop what the up part created; the scan note names
+  every one it skipped. Down conventions outside those exact forms are still applied, and
+  are listed under `db.migration-down-parts` in [COVERAGE.md](../../COVERAGE.md).
 
   codefit audits the schema's **structural quality** (keys, indexes, column shape, and
   name-heuristic smells), **view** sensitive-column exposure, the **routine bodies** of

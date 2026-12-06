@@ -339,6 +339,10 @@
       "status": "not_covered"
     },
     {
+      "id": "db.migration-down-parts",
+      "status": "not_covered"
+    },
+    {
       "id": "DB-201",
       "status": "delivered_elsewhere"
     }
