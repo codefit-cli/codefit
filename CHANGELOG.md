@@ -15,6 +15,25 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **`codefit-scan-all` records an item as seen only when its response named it.** The next
+  baseline was computed before the response budget decided which endpoints the response
+  names, and saved whole whenever the response was not still over budget. Every item on an
+  endpoint the budget withheld was therefore recorded as seen, and the next scan returned it
+  as `known` — hidden from a reader who never received it. A new item on a withheld endpoint
+  is now not recorded, a changed one keeps its old stored item, and a reopened one keeps its
+  previous item (gap record and acknowledgement included); each comes back on the next scan,
+  so repeated full scans name the ranking batch by batch. The `.codefit-baseline` format, its
+  `version`, the response keys and the `baseline.*` counts are unchanged, and with nothing
+  withheld the stored file is byte-identical to before. Accepting an item whose stored record
+  says "no gap" now resets the record, so a weakening no response named does not cost the
+  acknowledgement: the item is shown once as `unrecorded` and keeps it. The budget note says
+  withheld endpoints are not recorded; the delta note and the reopen reasons no longer
+  promise that every reopened item is known on the next scan, and the count of dropped
+  acknowledgements counts only items the response named. Declared in `COVERAGE.md`
+  (`ts.baseline-reopen-limits`): a response with room for no endpoint the budget may withhold
+  makes no progress when repeated — narrow with `changed_files` — and accepting a new item no
+  response named fails with "not in the baseline".
+  ([ADR 0092](docs/decisions/0092-scan-all-records-only-what-its-response-named.md))
 - **`codefit-scan-all` no longer hides a known surface item whose gap opened.** scan-all hid
   known surface by fingerprint alone, and the fingerprint is the category, the file and the
   handler's (or call's) first line. So an endpoint whose guard went away after it became known

@@ -11,7 +11,7 @@ codefit exposes its capabilities as MCP tools in three roles:
 
 | Tool | What it does |
 | --- | --- |
-| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reopened` — known surface shown again because its gap opened, see [Reopened surface](#reopened-surface) — and `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface), a per-dimension `score`, and `blocked` (the same gate `scan-security` reports — see [Reading `blocked`](#reading-blocked)). Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
+| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reopened` — known surface shown again because its gap opened, see [Reopened surface](#reopened-surface) — and `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface), a per-dimension `score`, and `blocked` (the same gate `scan-security` reports — see [Reading `blocked`](#reading-blocked)). Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any; a withheld endpoint is not recorded in the baseline, so the next scan returns its items again. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
 | `codefit-scan-endpoint` | Full detail of one file on demand — the concerns `scan-all` named but did not spell out, for **any** bucket. |
 | `codefit-scan-security` | The deterministic findings + mapped surface over a project (the flat result). Also takes the optional `changed_files`. Like `scan-all` and `scan-endpoint`, it names the files the parser did not read whole — see [Files not parsed whole](#files-not-parsed-whole). |
 | `codefit-scan-db` | The database-structure audit over the configured schema (`database.schema_paths` — a Prisma `schema.prisma` or SQL-DDL migrations in PostgreSQL, MySQL, or SQL Server dialect per `database.type`): affirmations (e.g. a table with no primary key) + surface (un-indexed FKs, duplicate indexes, …). Returns `measured: false` with a note when there is no schema or parser — and equally when every configured schema source was found but none of them could be read, so an unreadable schema is never reported as a clean one. |
@@ -25,7 +25,7 @@ codefit exposes its capabilities as MCP tools in three roles:
 | --- | --- |
 | `codefit-baseline-list` | List tracked items (fingerprint, file, category, state, and any agent verdicts with their reasoning) — `filter: known` for what's still pending. |
 | `codefit-baseline-record-verdict` | Persist what an agent concluded about a surface item, so the answer survives the conversation. Re-validates each verdict against a fresh re-analysis first: one whose item is no longer there is **refused and named**, never silently dropped. Recording never *accepts* an item — only a human does, with `-accept`. Two agents disagreeing keeps **both** verdicts and flags the item in conflict. |
-| `codefit-baseline-accept` | Record a human's decision to accept an item (false positive / accepted debt) with a reason. The acceptance holds until the item changes: a code edit that changes its fingerprint, or a gap that opens under the same fingerprint ([reopened](#reopened-surface)), drops it. |
+| `codefit-baseline-accept` | Record a human's decision to accept an item (false positive / accepted debt) with a reason. The acceptance holds until the item changes: a code edit that changes its fingerprint, or a gap that opens under the same fingerprint ([reopened](#reopened-surface)), drops it once a `scan-all` response names it. Accepting resets a recorded "no gap" to no record, so a weakening no response named does not cost the acceptance. Only items in the baseline can be accepted: a new item on an endpoint the budget withheld is not there until a response names it ("not in the baseline"). |
 | `codefit-baseline-prune` | Drop items a refactor resolved (re-scans to confirm they're gone first). The re-scan is **always full** — it accepts no `changed_files`. |
 | `codefit-baseline-register-authz-helper` | Register a project-specific authorization helper so later scans recognize it (`known_authz_detected` becomes true where it is called). Clears the **authz** gap only — an IDOR/ownership item stays actionable. Requires a human decision and a reason. |
 | `codefit-baseline-unregister-authz-helper` | Reverse the above: the next scan stops recognizing that helper, and `scan-all` reports the known endpoints that relied on it as [reopened](#reopened-surface). |
@@ -112,18 +112,23 @@ when it was last observed and the structural facts behind that (ADR 0091). On th
 
 - an item that had **no gap** when last recorded and **has one now** is shown again with
   baseline state `reopened` and `cause: "weakened"`. If a human had accepted it, the
-  acceptance is dropped — the same thing a code edit that changes its fingerprint already
-  does;
-- an item recorded **before** codefit stored this (no record) that **has a gap now** is shown
-  once with `cause: "unrecorded"`: codefit does not claim it changed, because it has nothing
-  to compare against. An acceptance on it is kept. Without a gap now it is recorded silently;
+  acceptance is dropped when a response names it — the same thing a code edit that changes
+  its fingerprint already does;
+- an item with **no record** that **has a gap now** is shown with `cause: "unrecorded"`:
+  codefit does not claim it changed, because it has nothing to compare against. No record
+  means it was recorded before codefit stored this, an older codefit re-saved the file, or
+  `codefit-baseline-accept` reset it: accepting an item turns a recorded "no gap" into no
+  record, so a weakening that no response named does not cost the acceptance just given. An
+  acceptance on it is kept. Without a gap now it is recorded silently;
 - an item whose gap **closed** stays hidden, and its record is updated.
 
 A reopened item lands in the bucket its current gap puts it in, and is named on its endpoint
 in `reopened[]` with its `fingerprint`, `category`, `cause` and a `reason` naming the facts
 that changed. `baseline.reopened` counts them all (always present, `0` included) and
-`baseline.reopened_unrecorded` the part with the second cause. Each is shown **once**: the
-scan records the new state, and the next scan reports it as `known` again.
+`baseline.reopened_unrecorded` the part with the second cause; both count every reopened
+item, named or not. Each is shown until a response **names its endpoint**: that scan records
+the new state, and the next one reports it as `known`. One on an endpoint the budget withheld
+is not named and not recorded, so the next scan reopens it again (ADR 0092).
 
 It applies to every surface category with a gap notion — authorization, IDOR, over-fetching
 and N+1 (N+1 is always a gap, so it can only be reopened as `unrecorded`). **Not caught**,
@@ -140,11 +145,15 @@ because none of them changes what codefit reads in the handler body:
 
 Two limits of the record itself:
 
-- **The response budget.** `scan-all` records every observed item's state whenever it saves the
-  baseline, also when the [budget](#the-tools) withheld the endpoint the item belongs to. A
-  reopened item on a withheld endpoint is then recorded as seen and is not named on a later
-  scan: "shown once" holds only for endpoints the response names — the same thing that
-  already happens to new items on a first scan.
+- **The response budget.** `scan-all` records an item as seen only when its response names
+  the item's endpoint (ADR 0092): a new, changed or reopened item on an endpoint the
+  [budget](#the-tools) withheld keeps its previous stored state and comes back on the next
+  scan, so repeated full scans name the ranking batch by batch. When a response fits its
+  budget but has room for **no** endpoint the budget may withhold, repeating the full scan
+  makes no progress: narrow it with `changed_files` (the withheld items then come back as
+  new, not known) or read one endpoint with `codefit-scan-endpoint`. A new item no response
+  has named yet is not in the baseline, so `codefit-baseline-accept` on it fails with "not in
+  the baseline".
 - **Mixed codefit versions.** An older codefit that re-saves `.codefit-baseline` strips the
   records. Every later `scan-all` by a newer codefit then shows again, once, every item that has
   a gap, as `unrecorded`, and a weakening that happened in between is reported as

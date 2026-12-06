@@ -116,6 +116,11 @@ it's a vuln; you do.
   is a PREFIX of `budget.ordering`, not the whole audit. Say so to the human, and
   re-run narrowed with `changed_files` to reach the rest. Never report a withheld
   endpoint as clean — it was not shown, which is not the same as audited and fine.
+  A withheld endpoint is not recorded in the baseline either: the next scan returns its
+  items again (new, changed or reopened), so a repeated full scan names the next part of
+  the ranking. If a response names no endpoint the budget could have withheld, repeating
+  it makes no progress — narrow with `changed_files` or read the endpoint with
+  `codefit-scan-endpoint`.
 
 ## Audit the database schema
 Call `codefit-scan-db` with `{root, language: "go"}` to audit the schema on its
@@ -169,19 +174,22 @@ manages it and reports a delta — act on what's new:
   but its gate opened since it was last recorded (a registered helper unregistered, a guard
   removed or its result discarded, a `select` removed). Each one is named on its endpoint in
   `reopened[]` with a `cause` and a `reason`. Review it like new surface: `cause: "weakened"` means it
-  had no gap before and has one now (an acknowledgement on it was dropped);
+  had no gap before and has one now (an acknowledgement on it is dropped once a response
+  names it);
   `cause: "unrecorded"` (also counted in `baseline.reopened_unrecorded`) means the entry
   predates the gap record — it has a gap now, but codefit does not claim it changed. Either
-  way it is shown once and is `known` again on the next scan. NOT caught: a helper's own
-  body that stops checking, one recognized guard swapped for another, and app-level
-  middleware or global guards — codefit reads the handler body only.
+  way it is shown until a response names its endpoint, and is `known` after that.
+  NOT caught: a helper's own body that stops checking, one recognized guard swapped for
+  another, and app-level middleware or global guards — codefit reads the handler body only.
 - Deterministic findings (confidence 1.0, e.g. a hardcoded secret) are NOT auto-silenced:
   they show on every scan until accepted. `baseline.affirmations_shown` counts them.
 - To act on items, get their fingerprints from `codefit-baseline-list` (use
   `filter: "known"` for items not yet accepted) — do NOT read the `.codefit-baseline` file.
 - When the HUMAN decides an item is a false positive or accepted debt, call
   `codefit-baseline-accept` with its `fingerprint` and the human's reason. ONLY when the
-  human said so in the conversation — NEVER accept an item on your own.
+  human said so in the conversation — NEVER accept an item on your own. Only items in the
+  baseline can be accepted: a new item on an endpoint the budget withheld is not there
+  until a response names it.
 - After a refactor, items the fix removed appear in `baseline.gone_candidates`. Confirm with a
   FULL `codefit-scan-all` (no `changed_files`), then call `codefit-baseline-prune` to drop them.
   NEVER prune off a partial scan: a scan that did not open a file has no evidence its items are

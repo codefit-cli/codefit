@@ -1583,10 +1583,14 @@ exists to prevent — so they get their own answer
   gap when last observed (the outcome of the same gate the endpoint buckets use) and the
   structural facts behind it (ADR 0091). An item that goes from **no gap to a gap** under
   the same fingerprint — a guard call removed from the body, a guard result no longer
-  used, a `select` removed, a registered helper unregistered — is shown once as
+  used, a `select` removed, a registered helper unregistered — is shown as
   `reopened` with `cause: "weakened"`, and an acceptance on it is dropped. An entry with
-  **no record** (written before the record existed, or re-saved by an older codefit that
-  drops the field) is shown once with `cause: "unrecorded"` only if it has a gap now. It
+  **no record** (written before the record existed, re-saved by an older codefit that
+  drops the field, or reset by `codefit-baseline-accept`, which turns a recorded "no gap"
+  into no record so that a weakening no response named does not cost the acceptance just
+  given) is shown with `cause: "unrecorded"` only if it has a gap now, and keeps its
+  acceptance. Either is shown until a `scan-all` response names its endpoint, and is
+  known after that (ADR 0092). It
   covers the `authz`, `idor`, `overfetch` and `nplus1` categories (`nplus1` is always a
   gap, so it can only reopen as `unrecorded`). **Not seen**, because none of them changes a
   fact codefit reads in the handler body: (1) the **body of a registered helper** no
@@ -1603,11 +1607,16 @@ exists to prevent — so they get their own answer
   `TestScanAll_NestGlobalGuardRemovalIsNotCovered` and
   `TestScanAll_DBSchemaItemKeepsThePreviousBaselineBehaviour`, and in the core by
   `TestDiff_ObservationWithoutAGateKeepsThePreviousBehaviour`. Two limits of the record
-  itself: (5) scan-all records every observed item's state whenever it saves the
-  baseline, also when the response budget withheld the item's endpoint, so a reopened
-  item on a withheld endpoint is recorded as seen and is not named on a later scan —
-  "shown once" holds only for endpoints the response names, as for new items on a first
-  scan; (6) an older codefit that re-saves the baseline strips the records, so every
+  itself: (5) **the response budget** — scan-all records an item as seen only when its
+  response names the item's endpoint (ADR 0092): a new, changed or reopened item on an
+  endpoint the budget withheld keeps its previous stored state and comes back on the next
+  scan. But when a response fits its budget and leaves room for **no** endpoint the budget
+  may withhold, repeating the full scan names nothing new and makes no progress: narrow it
+  with `changed_files` (the withheld items then come back as new, not known) or read one
+  endpoint with `codefit-scan-endpoint`. And `codefit-baseline-accept` on a new item no
+  response has named yet fails with "not in the baseline", because the item is not
+  stored. Pinned by `TestScanAllNamed_NoRoomForAnyDroppableEndpointMakesNoProgress` and
+  `TestScanAllNamed_AcceptingANeverNamedNewItemIsNotInTheBaseline`; (6) an older codefit that re-saves the baseline strips the records, so every
   later scan by a newer codefit shows again, once, every item with a gap as
   `unrecorded`, and a weakening in between is reported as `unrecorded`, not `weakened`.
 - **SQL-DDL dialect known limits (declared, not silent).** [id: db.sqlddl-dialect-limits] (1) A T-SQL routine
