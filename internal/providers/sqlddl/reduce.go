@@ -1826,13 +1826,14 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 	// REFERENCES needs the ORIGINAL text (its referenced columns live inside
 	// the parens the mask blanks), so the mask is used only to require that the
 	// keyword itself sits at top level.
+	// With no column list (`pid INT REFERENCES p`) it is the reference to p's
+	// primary key, read exactly as the table-level `FOREIGN KEY (pid)
+	// REFERENCES p` is (ADR 0097): referenceAt and foreignKeyTo are the
+	// functions that form uses too.
 	if m := reReferences.FindStringSubmatchIndex(mods); m != nil && isTopLevelOffset(mods, m[0]) {
-		refTable, refCols := parseIdent(mods[m[2]:m[3]]), splitIdentList(mods[m[4]:m[5]])
-		t.ForeignKeys = append(t.ForeignKeys, db.ForeignKey{
-			Pos: pos, Columns: []string{col.Name},
-			RefTable: refTable.shown, RefColumns: identsShown(refCols),
-		})
-		b.recordFK(t, inline.fk, &fkReference{table: refTable, cols: refCols, text: def, pos: pos})
+		ref := referenceAt(mods, m, def, pos)
+		t.ForeignKeys = append(t.ForeignKeys, foreignKeyTo([]string{col.Name}, ref, pos))
+		b.recordFK(t, inline.fk, ref)
 	}
 	for _, other := range inline.others {
 		b.recordOther(t, other)
@@ -2423,13 +2424,38 @@ func (b *builder) applyCreateColumnstoreIndex(file string, st stmt) {
 // objects (ADR 0095).
 func parseForeignKey(c string, pos db.Pos) (db.ForeignKey, []ident, *fkReference, bool) {
 	cols := parenIdents(c)
-	m := reReferences.FindStringSubmatch(c)
+	m := reReferences.FindStringSubmatchIndex(c)
 	if m == nil || len(cols) == 0 {
 		return db.ForeignKey{}, nil, nil, false
 	}
-	ref := &fkReference{table: parseIdent(m[1]), cols: splitIdentList(m[2]), text: c, pos: pos}
-	fk := db.ForeignKey{Pos: pos, Columns: identsShown(cols), RefTable: ref.table.shown, RefColumns: identsShown(ref.cols)}
-	return fk, cols, ref, true
+	ref := referenceAt(c, m, c, pos)
+	return foreignKeyTo(identsShown(cols), ref, pos), cols, ref, true
+}
+
+// referenceAt reads the REFERENCES clause reReferences matched in s, m being
+// its FindStringSubmatchIndex result: the referenced table (group 1, mandatory
+// in the pattern) and, when the clause has one, the referenced column list
+// (group 2). The column list is OPTIONAL in the grammar — "If the refcolumn
+// list is omitted, the primary key of the reftable is used" (PostgreSQL; SQL
+// Server alike) — so with no list group 2 is unmatched, its bounds are -1, and
+// the reference holds no columns: the one representation of "no column list"
+// that attachReferences resolves at the end of the replay and the column-drop
+// bookkeeping reads as the primary key (ADR 0095, ADR 0096). Slicing the
+// unmatched bounds is what panicked before ADR 0097. text and pos are what a
+// mark on this reference carries.
+func referenceAt(s string, m []int, text string, pos db.Pos) *fkReference {
+	var cols []ident
+	if m[4] >= 0 {
+		cols = splitIdentList(s[m[4]:m[5]])
+	}
+	return &fkReference{table: parseIdent(s[m[2]:m[3]]), cols: cols, text: text, pos: pos}
+}
+
+// foreignKeyTo is the model's foreign key from the local columns, as spelled,
+// to ref, spelled as the source spells it until attachReferences maps it onto
+// the declared objects.
+func foreignKeyTo(local []string, ref *fkReference, pos db.Pos) db.ForeignKey {
+	return db.ForeignKey{Pos: pos, Columns: local, RefTable: ref.table.shown, RefColumns: identsShown(ref.cols)}
 }
 
 // reUsingMethod matches a "USING <method>" clause — used ONLY outside a
