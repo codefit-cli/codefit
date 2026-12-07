@@ -29,7 +29,9 @@ All notable changes to codefit are documented here. The format is based on
   name does not resolve, or could belong to more than one table — an auto-generated name codefit does not derive, a name no
   migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`,
   a name that matches a recorded one only in another case (never removed: identifier case
-  is not folded yet) — the table it can affect is marked structure-not-proven under a new
+  is not folded yet), any unresolved drop, `IF EXISTS` included, on a table holding a
+  MySQL/MariaDB constraint written with no name after `CONSTRAINT` (whose reduction is
+  unchanged and still loses its uniqueness, key or foreign key) — the table it can affect is marked structure-not-proven under a new
   reason (a `DROP INDEX` that no table could hold is only declared), and on such a table the
   rules that read indexes, keys or foreign keys as present (DB-011a, DB-011b, DB-051, and
   the code×schema cross DB-010/DB-013 in `codefit-scan-all`) abstain alongside the ones

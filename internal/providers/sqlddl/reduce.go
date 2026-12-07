@@ -1299,8 +1299,7 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 	kw := leadingKeyword(item)
 	switch {
 	case kw == "CONSTRAINT":
-		name, body := constraintName(item)
-		b.applyTableConstraint(t, body, name, pos)
+		b.applyConstraintItem(t, item, pos)
 	case strings.HasPrefix(up, "PRIMARY KEY"), strings.HasPrefix(up, "UNIQUE"),
 		strings.HasPrefix(up, "FOREIGN KEY"), strings.HasPrefix(up, "CHECK"),
 		strings.HasPrefix(up, "EXCLUDE"), strings.HasPrefix(up, "PARTITION"):
@@ -1968,8 +1967,7 @@ func (b *builder) applyAlterAdd(t *db.Table, item string, pos db.Pos) bool {
 	kw := leadingKeyword(item)
 	switch {
 	case kw == "CONSTRAINT":
-		name, body := constraintName(item)
-		b.applyTableConstraint(t, body, name, pos)
+		b.applyConstraintItem(t, item, pos)
 	case kw == "PRIMARY" || kw == "UNIQUE" || kw == "FOREIGN" || kw == "CHECK" || kw == "EXCLUDE":
 		b.applyTableConstraint(t, item, "", pos)
 	case (kw == "KEY" || kw == "INDEX" || kw == "FULLTEXT" || kw == "SPATIAL") && b.isInlineKeyIndexForm(item):

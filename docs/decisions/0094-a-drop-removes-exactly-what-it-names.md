@@ -127,6 +127,22 @@ is as bad as wrongly keeping one.
    it can meet a drop-marked table and abstains too; its declared exception for the other
    unproven reasons stands, and the note no longer says it of drop-marked tables.
 
+**A constraint written with no name.** MySQL and MariaDB let the symbol after `CONSTRAINT`
+be omitted (`ADD CONSTRAINT UNIQUE KEY (c)`, `CONSTRAINT CHECK (…)`). The reader took the
+kind keyword as the name and, on `ALTER TABLE … ADD`, reduced the rest as something else
+(`UNIQUE KEY (c)` became a plain index), a mis-reduction older than this decision. A review
+of the first commit of this change raised what that did to point 3, and verification with the
+real sensor confirmed it: on that path the table held no object the "could carry the name"
+test counted, so a later `DROP CONSTRAINT IF EXISTS` of the generated name was judged to name
+nothing, and the table stayed proven with an index the database no longer had. So: when the
+token after `CONSTRAINT` is an unquoted `PRIMARY`, `UNIQUE`, `FOREIGN` or `CHECK`, nothing is
+recorded as its name (not the keyword, not an index name its body writes) and the reducer
+remembers, with the table object, that the table holds a constraint whose name it never
+established. On such a table no `DROP` of an index or a constraint is "provably nothing" —
+neither the `IF EXISTS` exit of `DROP CONSTRAINT` nor the no-table exit of `DROP INDEX` — so
+an unresolved one marks it; a name that resolves exactly still removes exactly. The
+mis-reduction itself is not fixed here, and input with no such `DROP` reads as before.
+
 ### Table of rules
 
 Locked by `internal/sensors/db/drop_rule_table_test.go`, which fails when a rule is added
@@ -174,7 +190,8 @@ parser's model and census:
   MySQL `ALTER` forms; a `CASCADE` drop's referencing tables; a drop on a renamed table's
   new name; a drop by a name `sp_rename` may have changed; a name that matches a recorded
   one only in another case (`DROP CONSTRAINT [IF EXISTS]`, `DROP INDEX`, after a rename);
-  a `DROP INDEX` of a name two tables hold;
+  a `DROP INDEX` of a name two tables hold; an unresolved drop, `IF EXISTS` included, on a
+  table holding a constraint written with no name after `CONSTRAINT`;
 - **declared, nothing marked** — a `DROP INDEX` on a table the model does not hold, or
   naming no table when none could hold it (including the name of a dropped constraint's
   index, the census's 2 cases);
@@ -198,7 +215,9 @@ before, the table is marked unreduced), and neither is a later item that itself 
 the keyword `CONSTRAINT` — `DROP CONSTRAINT a, CONSTRAINT b`, `DROP PERIOD FOR SYSTEM_TIME,
 CONSTRAINT a, b` — which also marks the table with the statement-could-not-be-reduced
 reason, not the drop reason (as before this decision) — a list of constraint names,
-`DROP CONSTRAINT a, [IF EXISTS] b`, is resolved name by name.
+`DROP CONSTRAINT a, [IF EXISTS] b`, is resolved name by name. A MySQL or MariaDB constraint
+written with no name after `CONSTRAINT` is still reduced as before: on `ALTER TABLE … ADD`
+its uniqueness, primary key or foreign key is lost (a plain index is recorded instead).
 
 ## Consequences
 

@@ -399,8 +399,136 @@ func dropForms() []dropForm {
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x fk=p_id>p.id proven"}},
 		{"tsql DROP INDEX table.name of another table", ts, tsBase + "CREATE TABLE b (id INT CONSTRAINT b_pk PRIMARY KEY, y INT);\nCREATE INDEX a_y_ix ON b (y);\nDROP INDEX b.a_y_ix;\n", verdictRemoves,
 			map[string]string{"a": tsBaseA, "b": "cols=id,y pk=id idx= fk= proven"}},
+
+		// ---------------- A constraint written with no name after CONSTRAINT ----------------
+		//
+		// MySQL and MariaDB let the symbol be omitted. The reader cannot establish
+		// the name the server generates, so the table holds a constraint that any
+		// later DROP could be naming: no such DROP on it is "provably nothing". The
+		// fingerprints also show the older mis-reduction this change deliberately
+		// leaves alone: the body after the kind keyword is reduced as something
+		// else (a plain index on pid, a lost primary key, a lost foreign key).
+		{"mysql ADD CONSTRAINT UNIQUE KEY (col) with no name, then DROP CONSTRAINT IF EXISTS col", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
+			// MySQL names the unique index after its first column.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+		{"mysql ADD CONSTRAINT UNIQUE KEY name (col) with no symbol, then DROP CONSTRAINT IF EXISTS name", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY uq_pid (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS uq_pid;\n", verdictMarks,
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"mysql ADD CONSTRAINT UNIQUE INDEX (col) with no name, then DROP CONSTRAINT IF EXISTS col", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE INDEX (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"mysql lower-case add constraint unique key (col), then drop constraint if exists col", my, myNamelessBase +
+			"alter table c add constraint unique key (pid);\nalter table c drop constraint if exists pid;\n", verdictMarks,
+			// The kind keyword is a keyword in any case.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"mysql CREATE TABLE item CONSTRAINT UNIQUE KEY (col) with no name, then DROP CONSTRAINT IF EXISTS col", my,
+			"CREATE TABLE c (id INT, pid INT, CONSTRAINT c_pk PRIMARY KEY (id), CONSTRAINT UNIQUE KEY (pid));\n" +
+				"ALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
+			// Marked before this change too: in a CREATE TABLE body the item is
+			// cut at its UNIQUE head (the missing-comma recovery), so the unique
+			// index is kept without a name and the bare CONSTRAINT left over
+			// marks the table unreduced; the unnamed unique then marks it here.
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk= drop"}},
+		{"mysql ADD CONSTRAINT PRIMARY KEY (col) with no name, then DROP CONSTRAINT IF EXISTS `PRIMARY`", my,
+			"CREATE TABLE d (id INT, x INT);\nALTER TABLE d ADD CONSTRAINT PRIMARY KEY (id);\nALTER TABLE d DROP CONSTRAINT IF EXISTS `PRIMARY`;\n", verdictMarks,
+			// Before, the keyword PRIMARY was recorded as the index's name, so the
+			// quoted name PRIMARY "proved" that no key-backed constraint carried it.
+			map[string]string{"d": "cols=id,x pk= idx=id fk= drop"}},
+		{"mysql ADD CONSTRAINT FOREIGN KEY with no name, then DROP CONSTRAINT IF EXISTS the generated name", my,
+			"CREATE TABLE p (id INT PRIMARY KEY);\nCREATE TABLE e (id INT, pid INT, CONSTRAINT e_pk PRIMARY KEY (id));\n" +
+				"ALTER TABLE e ADD CONSTRAINT FOREIGN KEY (pid) REFERENCES p (id);\nALTER TABLE e DROP CONSTRAINT IF EXISTS e_ibfk_1;\n", verdictMarks,
+			map[string]string{"e": "cols=id,pid pk=id idx=pid fk= drop"}},
+		{"mysql CONSTRAINT CHECK with no name, then DROP CONSTRAINT IF EXISTS the generated name", my,
+			"CREATE TABLE f (id INT, n INT, CONSTRAINT f_pk PRIMARY KEY (id), CONSTRAINT CHECK (n > 0));\nALTER TABLE f DROP CONSTRAINT IF EXISTS f_chk_1;\n", verdictMarks,
+			// The CHECK body is not reduced (the table is already marked unreduced,
+			// as before); the drop now adds the drop reason.
+			map[string]string{"f": "cols=id,n pk=id idx= fk= drop"}},
+		{"mysql nameless constraint, then DROP CONSTRAINT without IF EXISTS", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nALTER TABLE c DROP CONSTRAINT pid;\n", verdictMarks,
+			// Marked before this change too: an unresolved name without IF EXISTS
+			// always marks.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"mariadb nameless constraint, then DROP INDEX IF EXISTS col ON table", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nDROP INDEX IF EXISTS pid ON c;\n", verdictMarks,
+			// Marked before this change too: the statement names its table and the
+			// name does not resolve.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"mysql ADD CONSTRAINT UNIQUE KEY name (col) with no symbol, then DROP INDEX name ON table", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY uq_pid (pid);\nDROP INDEX uq_pid ON c;\n", verdictMarks,
+			// The index name written after KEY is not recorded either, as before
+			// this change: the object it is attached to is the mis-reduced one.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"mysql nameless constraint, then DROP INDEX of the keyword quoted as a name", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nDROP INDEX `UNIQUE` ON c;\n", verdictMarks,
+			// The kind keyword is never recorded as a name. Before this change it
+			// was, and this drop removed the index on pid by it.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"mysql nameless constraint, then a named foreign key dropped by its name", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nALTER TABLE c DROP CONSTRAINT c_p_fk;\n", verdictRemoves,
+			// A name that resolves to exactly one recorded object still removes
+			// exactly it, nameless neighbour or not.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk= proven"}},
+		{"mysql nameless constraint, table renamed away and back, then DROP CONSTRAINT IF EXISTS", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nRENAME TABLE c TO c2;\nRENAME TABLE c2 TO c;\nALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
+			// The fact travels with the table, not with its name.
+			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+		{"pg nameless CHECK (shared code path), then DROP INDEX IF EXISTS naming no table", pg,
+			"CREATE TABLE f (id INT PRIMARY KEY, n INT, CONSTRAINT CHECK (n > 0));\nDROP INDEX IF EXISTS f_gone;\n", verdictMarks,
+			// Not valid PostgreSQL (it requires a name after CONSTRAINT); the code
+			// path is shared by every dialect, so the rule holds in each. Before,
+			// no table held an unnamed index, so the drop was only declared.
+			map[string]string{"f": "cols=id,n pk=id idx= fk= drop"}},
+		{"tsql nameless constraint (shared code path), then DROP CONSTRAINT IF EXISTS", ts,
+			"CREATE TABLE g (id INT CONSTRAINT g_pk PRIMARY KEY, x INT);\nALTER TABLE g ADD CONSTRAINT UNIQUE (x);\nALTER TABLE g DROP CONSTRAINT IF EXISTS g_never;\n", verdictMarks,
+			// Not valid T-SQL either; same shared path.
+			map[string]string{"g": "cols=id,x pk=id idx= fk= drop"}},
+
+		// Negative fixtures: these must NOT change.
+		{"mysql CONSTRAINT with an ordinary name, then DROP CONSTRAINT IF EXISTS unknown", my, myNamelessBase +
+			"ALTER TABLE c ADD CONSTRAINT uq_x UNIQUE (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS never_made;\n", verdictNoEffect,
+			// Every constraint of c carries a recorded name, so nothing could
+			// carry the unknown one.
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id proven"}},
+		{"mysql names that only start with a keyword, then DROP CONSTRAINT IF EXISTS unknown", my, myKeywordPrefixNames +
+			"ALTER TABLE h DROP CONSTRAINT IF EXISTS never_made;\n", verdictNoEffect,
+			// unique_email, check1, primary_x and foreign_ref are names: the
+			// keyword test is on the whole token.
+			map[string]string{"h": "cols=id,email,n,pid pk=id idx=u:email fk=pid>p.id proven"}},
+		{"mysql names that only start with a keyword, each dropped by its name", my, myKeywordPrefixNames +
+			"ALTER TABLE h DROP CONSTRAINT primary_x;\nALTER TABLE h DROP CONSTRAINT unique_email;\n" +
+			"ALTER TABLE h DROP CONSTRAINT check1;\nALTER TABLE h DROP CONSTRAINT foreign_ref;\n", verdictRemoves,
+			map[string]string{"h": "cols=id,email,n,pid pk= idx= fk= proven"}},
+		{"mysql `UNIQUE` quoted as a name, dropped by it", my,
+			"CREATE TABLE q (id INT PRIMARY KEY, x INT, CONSTRAINT `UNIQUE` UNIQUE KEY (x));\nALTER TABLE q DROP CONSTRAINT `UNIQUE`;\n", verdictRemoves,
+			// A quoted identifier spelled like a keyword is a real name.
+			map[string]string{"q": "cols=id,x pk=id idx= fk= proven"}},
+		{"pg \"FOREIGN\" quoted as a name, dropped by it", pg,
+			"CREATE TABLE p (id INT PRIMARY KEY);\nCREATE TABLE q (id INT PRIMARY KEY, pid INT, CONSTRAINT \"FOREIGN\" FOREIGN KEY (pid) REFERENCES p (id));\n" +
+				"ALTER TABLE q DROP CONSTRAINT \"FOREIGN\";\n", verdictRemoves,
+			map[string]string{"q": "cols=id,pid pk=id idx= fk= proven"}},
+		{"pg \"CHECK\" quoted as a name, then DROP CONSTRAINT IF EXISTS unknown", pg,
+			"CREATE TABLE q (id INT CONSTRAINT q_pk PRIMARY KEY, n INT, CONSTRAINT \"CHECK\" CHECK (n > 0));\nALTER TABLE q DROP CONSTRAINT IF EXISTS never_made;\n", verdictNoEffect,
+			map[string]string{"q": "cols=id,n pk=id idx= fk= proven"}},
+		{"tsql [PRIMARY] quoted as a name, dropped by it", ts,
+			"CREATE TABLE q (id INT, x INT, CONSTRAINT [PRIMARY] PRIMARY KEY (id));\nALTER TABLE q DROP CONSTRAINT [PRIMARY];\n", verdictRemoves,
+			map[string]string{"q": "cols=id,x pk= idx= fk= proven"}},
+		{"tsql \"UNIQUE\" quoted as a name, dropped by it", ts,
+			"CREATE TABLE q (id INT CONSTRAINT q_pk PRIMARY KEY, x INT, CONSTRAINT \"UNIQUE\" UNIQUE (x));\nALTER TABLE q DROP CONSTRAINT \"UNIQUE\";\n", verdictRemoves,
+			map[string]string{"q": "cols=id,x pk=id idx= fk= proven"}},
 	}
 }
+
+// myNamelessBase is a parent and a child whose constraints all carry a name.
+const myNamelessBase = "CREATE TABLE p (id INT PRIMARY KEY);\n" +
+	"CREATE TABLE c (id INT, pid INT, CONSTRAINT c_pk PRIMARY KEY (id), CONSTRAINT c_p_fk FOREIGN KEY (pid) REFERENCES p (id));\n"
+
+// myKeywordPrefixNames holds one constraint of each kind whose name starts with
+// the kind's keyword.
+const myKeywordPrefixNames = "CREATE TABLE p (id INT PRIMARY KEY);\n" +
+	"CREATE TABLE h (id INT, email VARCHAR(9), n INT, pid INT,\n" +
+	"  CONSTRAINT primary_x PRIMARY KEY (id), CONSTRAINT unique_email UNIQUE (email),\n" +
+	"  CONSTRAINT check1 CHECK (n > 0), CONSTRAINT foreign_ref FOREIGN KEY (pid) REFERENCES p (id));\n"
 
 // TestDropForms_Census holds every listed form to its verdict and fingerprint.
 func TestDropForms_Census(t *testing.T) {

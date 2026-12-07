@@ -2328,7 +2328,21 @@ exists to prevent — so they get their own answer
     deriving
     PostgreSQL, MySQL or T-SQL auto-generated names; resolving MySQL's
     `ALTER TABLE` drop forms by name; treating an `IF EXISTS` drop of an unknown
-    name as harmless when the table holds an unnamed constraint; a named
+    name as harmless when the table holds an unnamed constraint; a MySQL or
+    MariaDB constraint written with **no name after `CONSTRAINT`** is still not
+    reduced as the constraint it is, as before this change: on
+    `ALTER TABLE … ADD`, `CONSTRAINT UNIQUE KEY|INDEX (…)`,
+    `CONSTRAINT PRIMARY KEY (…)` and `CONSTRAINT FOREIGN KEY (…) REFERENCES …`
+    become a plain index on their columns, so the uniqueness, the primary key or
+    the foreign key they declare is lost, and `CONSTRAINT UNIQUE (…)` or
+    `CONSTRAINT CHECK (…)` marks the table with the
+    statement-could-not-be-reduced reason (in a `CREATE TABLE` body the item is
+    cut at its kind keyword, its `UNIQUE`, `PRIMARY KEY` or `FOREIGN KEY` is kept
+    without a name and the table is marked the same way); the reader records no
+    name for such a constraint, not even the keyword, and remembers that the
+    table holds one, so on that table any `DROP` of an index or a constraint
+    that does not resolve exactly, `IF EXISTS` included, marks it not proven
+    instead of counting as naming nothing; a named
     `NOT NULL` constraint dropped by name leaves the column's nullability as it
     was (no rule reads it); T-SQL's `ALTER TABLE … ADD CONSTRAINT <name> DEFAULT
     … FOR <column>` is not reduced (as before), so a later drop of that name

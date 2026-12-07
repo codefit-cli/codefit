@@ -69,6 +69,15 @@ type tableNames struct {
 	// model holds, but it must RESOLVE, or a drop of a named CHECK would mark
 	// its table for nothing.
 	others []string
+	// nameless is set once the table was given a constraint written as
+	// `CONSTRAINT <kind> …` with no name between the two (MySQL and MariaDB
+	// allow the symbol to be omitted; see constraintName). The server named it,
+	// codefit does not know how, and the body after the keyword is not reduced
+	// as the constraint it is — so any later DROP of an index or a constraint
+	// could be naming it, and none is ever "provably nothing" on this table.
+	// Forgetting names (a rename codefit does not decompose) does not clear it:
+	// the constraint is still there.
+	nameless bool
 }
 
 // namesOf returns t's bookkeeping, aligned with t's current slices.
@@ -130,12 +139,51 @@ func (b *builder) forgetAllNames() {
 	}
 }
 
+// constraintKindKeywords are the words that open a constraint body. Right after
+// CONSTRAINT, UNQUOTED, one of them is not a name: MySQL and MariaDB let the
+// symbol be omitted (`ADD CONSTRAINT UNIQUE KEY (c)`, `CONSTRAINT CHECK (…)`).
+// A quoted identifier spelled like one is a real name; a name that only starts
+// with one (unique_email, check1) is a name.
+var constraintKindKeywords = map[string]bool{"PRIMARY": true, "UNIQUE": true, "FOREIGN": true, "CHECK": true}
+
 // constraintName splits a "CONSTRAINT <name> <body>" item into its normalized
 // name and its body. The body is exactly what stripConstraintName returns, so
 // the constraint is reduced as it always was; only the name is new.
-func constraintName(item string) (name, body string) {
+//
+// nameless reports the symbol-less form: the token after CONSTRAINT is an
+// unquoted kind keyword, so the item declares a constraint whose name the
+// server generated and codefit does not derive. name is then "", never the
+// keyword, so no later DROP can resolve against the keyword.
+func constraintName(item string) (name, body string, nameless bool) {
 	rest := strings.TrimSpace(strings.TrimSpace(item)[len("CONSTRAINT"):])
-	return normalizeName(rawTokenAt(rest, 0)), stripConstraintName(item)
+	raw := rawTokenAt(rest, 0)
+	if constraintKindKeywords[strings.ToUpper(raw)] {
+		return "", stripConstraintName(item), true
+	}
+	return normalizeName(raw), stripConstraintName(item), false
+}
+
+// applyConstraintItem reduces a "CONSTRAINT <name> <body>" item of a CREATE
+// TABLE body or of an ALTER TABLE … ADD. A symbol-less item (constraintName's
+// nameless) is reduced exactly as before — its body, the text after the kind
+// keyword, is still read as whatever it looks like, a mis-reduction older than
+// ADR 0094 and deliberately left alone — but records no name for what it
+// declares (not even an index name the body writes after KEY, which before was
+// not recorded either), and the table remembers that it holds a constraint
+// whose name codefit never established.
+func (b *builder) applyConstraintItem(t *db.Table, item string, pos db.Pos) {
+	name, body, nameless := constraintName(item)
+	if !nameless {
+		b.applyTableConstraint(t, body, name, pos)
+		return
+	}
+	before := len(t.Indexes)
+	b.applyTableConstraint(t, body, "", pos)
+	n := b.namesOf(t)
+	for i := before; i < len(n.indexes); i++ {
+		n.indexes[i].name = ""
+	}
+	n.nameless = true
 }
 
 // rawTokenAt returns the identifier that starts at s[off] in its source
@@ -470,7 +518,14 @@ func (b *builder) constraintsNamedIgnoringCase(t *db.Table, n *tableNames, name 
 // a unique) can carry it too — the constraint's own index would need the same
 // name on the same table. A foreign key is not index-backed, so an unnamed one
 // keeps the answer true regardless.
+//
+// A table holding a symbol-less constraint (tableNames.nameless) could carry
+// any name: what that constraint is cannot be told from the model, whose
+// reduction of it is not the constraint it is, so no inference applies.
 func (b *builder) unnamedConstraintCouldBe(t *db.Table, n *tableNames, name string) bool {
+	if n.nameless {
+		return true
+	}
 	for _, fk := range n.fks {
 		if fk == "" {
 			return true
@@ -764,9 +819,15 @@ func (b *builder) droppableAsIndex(r indexRecord) bool {
 }
 
 // holdsUnnamedDroppableIndex reports whether t holds an index without a
-// recorded name that a DROP INDEX could remove.
+// recorded name that a DROP INDEX could remove. A table holding a symbol-less
+// constraint counts: the index behind it may be one the model does not show
+// as such.
 func (b *builder) holdsUnnamedDroppableIndex(t *db.Table) bool {
-	for _, r := range b.namesOf(t).indexes {
+	n := b.namesOf(t)
+	if n.nameless {
+		return true
+	}
+	for _, r := range n.indexes {
 		if r.name == "" && b.droppableAsIndex(r) {
 			return true
 		}
