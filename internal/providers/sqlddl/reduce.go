@@ -1721,7 +1721,7 @@ func (b *builder) applyTableConstraint(t *db.Table, c string, name ident, pos db
 			return
 		}
 		t.PrimaryKey = identsShown(cols)
-		b.recordPK(t, name)
+		b.recordPK(t, name, afterColumnList(c))
 		b.attachColumns(t, cols, c, pos, func(resolved []string) { t.PrimaryKey = resolved })
 	case strings.HasPrefix(up, "UNIQUE"):
 		cols := parenIdents(c)
@@ -1730,7 +1730,7 @@ func (b *builder) applyTableConstraint(t *db.Table, c string, name ident, pos db
 			return
 		}
 		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: identsShown(cols), Unique: true, Method: indexMethodOutsideParens(c)})
-		b.recordIndex(t, b.bodyIndexName(name, c), originConstraint, c, pos)
+		b.recordIndex(t, b.bodyIndexName(name, c), originConstraint, afterColumnList(c), c, pos)
 		b.attachIndexColumns(t, cols, c, pos)
 	case strings.HasPrefix(up, "FOREIGN KEY"):
 		fk, cols, ref, ok := parseForeignKey(c, pos)
@@ -1759,7 +1759,7 @@ func (b *builder) applyTableConstraint(t *db.Table, c string, name ident, pos db
 			return
 		}
 		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: identsShown(cols), Unique: false, Method: indexMethodOutsideParens(c)})
-		b.recordIndex(t, b.bodyIndexName(name, c), originIndex, c, pos)
+		b.recordIndex(t, b.bodyIndexName(name, c), originIndex, afterColumnList(c), c, pos)
 		b.attachIndexColumns(t, cols, c, pos)
 	case kw == "CHECK" || kw == "EXCLUDE" || kw == "PARTITION":
 		// Declared, RECOGNIZED skips (ADR 0018) — known not to be a
@@ -1817,11 +1817,11 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 
 	if strings.Contains(upMods, "PRIMARY KEY") {
 		t.PrimaryKey = append(t.PrimaryKey, col.Name)
-		b.recordPK(t, inline.pk)
+		b.recordPK(t, inline.pk, includeLists(mods))
 	}
 	if containsWord(upMods, "UNIQUE") {
 		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: []string{col.Name}, Unique: true})
-		b.recordIndex(t, inline.unique, originConstraint, def, pos)
+		b.recordIndex(t, inline.unique, originConstraint, includeLists(mods), def, pos)
 	}
 	// REFERENCES needs the ORIGINAL text (its referenced columns live inside
 	// the parens the mask blanks), so the mask is used only to require that the
@@ -1915,7 +1915,7 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 	// statement is accounted only when EVERY part was satisfied, and only when
 	// there was at least one part (an empty action list is not a no-op codefit
 	// proved, it is a statement it could not decompose).
-	allSatisfied, anyDrop, parts := true, false, 0
+	allSatisfied, anyDrop, anyColumnDrop, parts := true, false, false, 0
 	for i, p := range splitTopLevelParts(m[2]) {
 		// p.textOff(), never p.off — same comma-boundary correction as the
 		// CREATE TABLE body loop (ADR 0045). It is invisible on pg_dump output,
@@ -1957,9 +1957,16 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 		}
 		allSatisfied = allSatisfied && outcome != partChanges
 		anyDrop = anyDrop || outcome == partDropResolved
+		anyColumnDrop = anyColumnDrop || outcome == partColumnDropApplied
 	}
 	switch {
 	case parts == 0 || !allSatisfied:
+	case anyColumnDrop:
+		// Every part is explained and at least one is a DROP COLUMN whose
+		// effect on the objects holding the column was reproduced exactly
+		// (ADR 0096): those objects left the model with the column, and a
+		// removal leaves no position.
+		b.account(file, db.OutcomeColumnDropApplied)
 	case anyDrop:
 		// Every part is explained and at least one is a resolved DROP of an
 		// index or a constraint (ADR 0094): it removed exactly what it named,
@@ -2120,11 +2127,9 @@ func (b *builder) applyAlterAction(t *db.Table, act string, pos db.Pos) partOutc
 	case leadingKeyword(act) == "DROP" && b.isIndexOrConstraintDrop(afterLeadingKeyword(act)):
 		return b.applyAlterDrop(t, afterLeadingKeyword(act), act, pos)
 	case strings.HasPrefix(up, "DROP COLUMN"), strings.HasPrefix(up, "DROP "):
-		rest := strings.TrimSpace(act[len("DROP"):])
-		rest = trimPrefixFold(rest, "COLUMN")
-		rest = trimPrefixFold(rest, "IF EXISTS")
-		name, _ := firstToken(rest)
-		b.dropColumn(t, parseIdent(name), act, pos)
+		// The column drop, and what it does to the indexes, keys and foreign
+		// keys that hold the column (ADR 0096, dropcolumn.go).
+		return b.applyDropColumn(t, act, pos)
 	case isAlterActionRecognizedSkip(up), isConstraintCheckToggle(act):
 		// ALTER COLUMN / RENAME / OWNER / ENABLE / DISABLE / CLUSTER / SET /
 		// RESET / VALIDATE / NO … — declared, RECOGNIZED skips (N2): known
@@ -2365,7 +2370,7 @@ func (b *builder) applyCreateIndex(file string, st stmt) {
 		Unique:  unique,
 		Method:  strings.ToLower(strings.TrimSpace(method)),
 	})
-	b.recordIndex(t, name, originIndex, st.text, pos)
+	b.recordIndex(t, name, originIndex, st.text[loc[1]:], st.text, pos)
 	b.attachIndexColumns(t, cols, st.text, pos)
 }
 
@@ -2407,7 +2412,7 @@ func (b *builder) applyCreateColumnstoreIndex(file string, st stmt) {
 		return
 	}
 	t.Indexes = append(t.Indexes, db.Index{Pos: pos, Method: "columnstore"})
-	b.recordIndex(t, name, originIndex, st.text, pos)
+	b.recordIndex(t, name, originIndex, "", st.text, pos)
 }
 
 // --- small parse helpers ---
@@ -2654,30 +2659,4 @@ func trimPrefixFold(s, prefix string) string {
 		return strings.TrimSpace(s[len(prefix):])
 	}
 	return s
-}
-
-// dropColumn removes the column a DROP COLUMN names, resolved under the
-// dialect's case rule (ADR 0095); a name the table does not hold removes
-// nothing, as before. A name that may be one of several columns differing
-// only in case removes none of them: the table is marked. What the drop does
-// to the indexes and keys holding the column is not handled here.
-func (b *builder) dropColumn(t *db.Table, name ident, act string, pos db.Pos) {
-	at, ambiguous := b.findColumn(t, name)
-	switch {
-	case ambiguous:
-		t.MarkUnproven(db.ReasonAmbiguousName, act, pos)
-		return
-	case at < 0:
-		return
-	}
-	// Every exact repeat of the declaration goes with it, as before.
-	n := b.namesOf(t)
-	gone := n.cols[at].shown
-	keptCols, keptNames := t.Columns[:0], n.cols[:0]
-	for i, c := range t.Columns {
-		if n.cols[i].shown != gone {
-			keptCols, keptNames = append(keptCols, c), append(keptNames, n.cols[i])
-		}
-	}
-	t.Columns, n.cols = keptCols, keptNames
 }

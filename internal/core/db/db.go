@@ -176,6 +176,17 @@ const (
 	// could not read. A drop the reducer could NOT resolve is never counted
 	// here: it marks its table not proven, and that mark is its trace.
 	OutcomeDropResolved StatementOutcome = "drop-resolved"
+	// OutcomeColumnDropApplied: the statement is an ALTER TABLE … DROP COLUMN
+	// whose effect on the indexes, keys and foreign keys holding the column the
+	// reducer reproduced exactly under the configured dialect's documented rule
+	// (ADR 0096) — the column and those objects left the model (or a plain
+	// MySQL index was shortened), so the statement leaves no position behind,
+	// exactly like a resolved drop. Every other part of the statement must be
+	// explained too. A DROP COLUMN of a column nothing holds is NOT counted
+	// here: it is traced exactly as before ADR 0096, so no project that drops
+	// only such columns is audited differently. One the reducer could not
+	// reproduce marks its tables, and that mark is its trace.
+	OutcomeColumnDropApplied StatementOutcome = "column-drop-applied"
 )
 
 // SourceStatements is one source file's statement census.
@@ -428,6 +439,22 @@ const (
 	// or miss one of its own, so the rules that read those objects as present
 	// abstain too — see MayHoldDroppedStructure.
 	ReasonAmbiguousName Reason = "codefit could not tell which table, column, index or constraint a name on this table refers to: it matches two or more objects that differ only in letter case, or two objects share one displayed name, so the model may hold an index, key or foreign key that belongs elsewhere or miss one of its own"
+	// ReasonColumnDropNotReproduced: an ALTER TABLE … DROP COLUMN removed a
+	// column that an index, a key, a foreign key — of this table or of another
+	// table referencing it — or the table's partitioning holds, and codefit
+	// cannot reproduce what the database does to that object under the
+	// configured dialect (ADR 0096): MySQL documents only what happens to a
+	// plain index, SQL Server refuses the drop while an index or a constraint
+	// uses the column, PostgreSQL refuses it without CASCADE when another
+	// table's foreign key references the column, and an index part the reader
+	// does not keep (a predicate, an INCLUDE list) may name it. The column
+	// leaves the model as the statement asks; the objects codefit could not
+	// decide about stay. Its risk is the drop reason's: the model may hold an
+	// index, a key or a foreign key the database no longer has, so the rules
+	// that read those objects as present abstain too — see
+	// MayHoldDroppedStructure. It marks the referencing tables as well, which
+	// is why its words name them.
+	ReasonColumnDropNotReproduced Reason = "a DROP COLUMN on this table, or on a table its foreign key references, removes a column that an index, a key, a foreign key or the partitioning holds, in a way codefit does not reproduce for this dialect or that the database refuses, so the model may hold an index, key or foreign key the database no longer has, or lack a column the database kept"
 )
 
 // MarkUnproven records that a statement affecting t could not be reduced. It
@@ -481,18 +508,21 @@ func (t Table) StructureProven() bool { return t.Complete }
 // ADR 0095 extends it, rather than adding a parallel predicate, to the one
 // other reason whose risk is the same: ReasonAmbiguousName, where a name could
 // not be attached to exactly one object, so the model may hold an index, a key
-// or a foreign key that belongs to another table. Every rule that consults it
-// abstains on both, and no rule's logic changes.
+// or a foreign key that belongs to another table. ADR 0096 extends it the same
+// way to ReasonColumnDropNotReproduced, where a DROP COLUMN's effect on the
+// objects holding the column could not be reproduced. Every rule that consults
+// it abstains on all three, and no rule's logic changes.
 func (t Table) MayHoldDroppedStructure() bool {
 	return NoteMayHoldStaleStructure(t.Note)
 }
 
 // NoteMayHoldStaleStructure reports whether a table Note carries one of the
-// two reasons MayHoldDroppedStructure answers for. It is the same question
+// three reasons MayHoldDroppedStructure answers for. It is the same question
 // asked of the Note alone, for a consumer that groups tables by their Note
 // (the sensor's per-scan inventory) and must word what abstained on them.
 func NoteMayHoldStaleStructure(note string) bool {
-	return strings.Contains(note, string(ReasonUnresolvedDrop)) || strings.Contains(note, string(ReasonAmbiguousName))
+	return strings.Contains(note, string(ReasonUnresolvedDrop)) || strings.Contains(note, string(ReasonAmbiguousName)) ||
+		strings.Contains(note, string(ReasonColumnDropNotReproduced))
 }
 
 // Column is one field of a table. Type is the neutral classification; RawType is

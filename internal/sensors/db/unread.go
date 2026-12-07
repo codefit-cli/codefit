@@ -99,6 +99,18 @@ const (
 		"they remove an index or a constraint codefit resolved by name (that object already left the model) " +
 		"or provably name nothing, and the rest, if any, is data, permissions, a re-declaration of schema " +
 		"another source already declares, or a migration down part codefit deliberately did not apply"
+	// reasonColumnDropsApplied: benign (ADR 0096). Every statement in the file
+	// is accounted for, and at least one is an ALTER TABLE … DROP COLUMN whose
+	// effect on the indexes, keys and foreign keys holding the column the
+	// reducer reproduced under the dialect's documented rule: the column and
+	// those objects left the model, so nothing of the file survives in it.
+	// Checked first among the benign reasons, because its sentence is the only
+	// one that names a column drop, and it names what the others can hold too.
+	reasonColumnDropsApplied unreadReason = "every statement in them is accounted for and none of them adds schema: " +
+		"they drop a column together with the indexes, keys or foreign keys that held it, as the configured " +
+		"dialect documents (the column and those objects already left the model), and the rest, if any, " +
+		"removes an index or a constraint codefit resolved by name, or is data, permissions, a re-declaration " +
+		"of schema another source already declares, or a migration down part codefit deliberately did not apply"
 	// reasonUpAddsNothing: benign (ADR 0093). Every statement in the file is
 	// accounted for and none of them adds schema, and part of it is a migration
 	// DOWN section codefit deliberately did not apply. The two benign reasons
@@ -229,14 +241,18 @@ func censusOf(s *coredb.Schema, path string) coredb.SourceStatements {
 //     traceless file under such a parser fall through to "declares no schema".
 //  4. At least one statement neither in the schema NOR explained: BLINDNESS,
 //     with wording unchanged from before this classification existed.
-//  5. Everything explained, and part of it was a DROP of an index or a
-//     constraint the reducer resolved (ADR 0094). First of the benign
-//     outcomes, because its sentence is the only one that names a removal.
-//  6. Everything explained, and part of it was a migration down section that
-//     was deliberately not applied (ADR 0093). Before 7 and 8, because each of
+//  5. Everything explained, and part of it was a DROP COLUMN whose effect on
+//     the objects holding the column the reducer reproduced (ADR 0096). First
+//     of the benign outcomes: its sentence names a column drop and every
+//     outcome the later sentences name.
+//  6. Everything explained, and part of it was a DROP of an index or a
+//     constraint the reducer resolved (ADR 0094). Before the rest, because
+//     its sentence is the only other one that names a removal.
+//  7. Everything explained, and part of it was a migration down section that
+//     was deliberately not applied (ADR 0093). Before 8 and 9, because each of
 //     their sentences would describe the down statements falsely.
-//  7. Everything explained, and something was an idempotent re-declaration.
-//  8. Everything explained, and it was all data or permissions.
+//  8. Everything explained, and something was an idempotent re-declaration.
+//  9. Everything explained, and it was all data or permissions.
 func reasonFor(content []byte, census coredb.SourceStatements) unreadReason {
 	switch {
 	case sourcetext.ContainsNUL(content):
@@ -247,6 +263,8 @@ func reasonFor(content []byte, census coredb.SourceStatements) unreadReason {
 		return reasonNothingRecognized
 	case census.Unaccounted() > 0:
 		return reasonNothingRecognized
+	case census.Accounted[coredb.OutcomeColumnDropApplied] > 0:
+		return reasonColumnDropsApplied
 	case census.Accounted[coredb.OutcomeDropResolved] > 0:
 		return reasonDropsResolved
 	case census.Accounted[coredb.OutcomeNotAppliedDownPart] > 0:

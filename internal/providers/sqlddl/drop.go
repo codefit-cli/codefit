@@ -49,6 +49,11 @@ const (
 type indexRecord struct {
 	name   ident // the zero ident when the source wrote none
 	origin indexOrigin
+	// unkept is the text of the declaration the model does not keep — what
+	// follows the column list: a predicate, an INCLUDE list, storage options
+	// (ADR 0096). A DROP COLUMN tests it for the column's name, so an index
+	// whose discarded part names the dropped column never stays proven.
+	unkept string
 }
 
 // fkRecord is the bookkeeping of one foreign key: its constraint name and,
@@ -83,6 +88,9 @@ type tableNames struct {
 	// pk is the declared name of the primary-key constraint; unnamed when the
 	// key was written without one (or there is none — len(t.PrimaryKey) tells).
 	pk ident
+	// pkUnkept is the primary key's declaration text the model does not keep
+	// (an INCLUDE list, index options), like indexRecord.unkept.
+	pkUnkept string
 	// others are named constraints the model carries no object for: CHECK,
 	// EXCLUDE, a named NOT NULL or DEFAULT. Dropping one changes nothing the
 	// model holds, but it must RESOLVE, or a drop of a named CHECK would mark
@@ -145,7 +153,7 @@ func (b *builder) namesOf(t *db.Table) *tableNames {
 // a name that is one already held on t spelled in another case is an index the
 // database would have refused: the model holds one index too many, so t is
 // marked (ADR 0095).
-func (b *builder) recordIndex(t *db.Table, name ident, origin indexOrigin, text string, pos db.Pos) {
+func (b *builder) recordIndex(t *db.Table, name ident, origin indexOrigin, unkept, text string, pos db.Pos) {
 	n := b.namesOf(t)
 	if rule := b.dialect.IdentifierCase.Indexes; rule != CaseBySetting {
 		for _, r := range n.indexes[:len(n.indexes)-1] {
@@ -155,7 +163,7 @@ func (b *builder) recordIndex(t *db.Table, name ident, origin indexOrigin, text 
 			}
 		}
 	}
-	n.indexes[len(n.indexes)-1] = indexRecord{name: name, origin: origin}
+	n.indexes[len(n.indexes)-1] = indexRecord{name: name, origin: origin, unkept: unkept}
 }
 
 // recordFK names the foreign key just appended to t.ForeignKeys and keeps its
@@ -165,8 +173,12 @@ func (b *builder) recordFK(t *db.Table, name ident, ref *fkReference) {
 	n.fks[len(n.fks)-1] = fkRecord{name: name, ref: ref}
 }
 
-// recordPK names the primary key t was just given (unnamed for an unnamed one).
-func (b *builder) recordPK(t *db.Table, name ident) { b.namesOf(t).pk = name }
+// recordPK names the primary key t was just given (unnamed for an unnamed one)
+// and keeps the part of its declaration the model does not keep.
+func (b *builder) recordPK(t *db.Table, name ident, unkept string) {
+	n := b.namesOf(t)
+	n.pk, n.pkUnkept = name, unkept
+}
 
 // recordOther names a constraint the model carries no object for.
 func (b *builder) recordOther(t *db.Table, name ident) {
@@ -398,6 +410,9 @@ const (
 	// partDropResolved: a DROP of an index or a constraint resolved exactly
 	// (or proved to refer to nothing).
 	partDropResolved
+	// partColumnDropApplied: a DROP COLUMN whose effect on the indexes, keys
+	// and foreign keys holding the column was reproduced exactly (ADR 0096).
+	partColumnDropApplied
 )
 
 // isIndexOrConstraintDrop reports whether rest — the text after an ALTER TABLE
@@ -598,7 +613,7 @@ func (b *builder) removeConstraint(t *db.Table, n *tableNames, ref constraintRef
 	switch ref.kind {
 	case 'p':
 		t.PrimaryKey = nil
-		n.pk = ident{}
+		n.pk, n.pkUnkept = ident{}, ""
 	case 'i':
 		b.removeIndexAt(t, n, ref.index)
 	case 'f':

@@ -133,9 +133,12 @@ checks.
   covering index, duplicate/redundant indexes, sensitive columns in the clear, risks in
   procedure/trigger bodies — is SURFACE: yours to reason about, exactly like the endpoint
   surface.
-- In a migration, only `ALTER TABLE … DROP CONSTRAINT` (or T-SQL's bare `DROP <name>`) and a
-  standalone `DROP INDEX` remove an object, and only when the name resolves to exactly one
-  recorded object. MySQL's `ALTER TABLE … DROP INDEX | KEY | PRIMARY KEY | FOREIGN KEY` always
+- In a migration, `ALTER TABLE … DROP CONSTRAINT` (or T-SQL's bare `DROP <name>`) and a
+  standalone `DROP INDEX` remove an object only when the name resolves to exactly one
+  recorded object, and `ALTER TABLE … DROP COLUMN` takes the indexes, keys and foreign keys
+  holding the column only as the configured dialect documents (PostgreSQL drops them with it,
+  MySQL takes the column out of plain indexes); any other column drop on a held column marks
+  the tables involved not proven. MySQL's `ALTER TABLE … DROP INDEX | KEY | PRIMARY KEY | FOREIGN KEY` always
   marks the table not proven; so does a name that is unresolved or could belong to more than
   one table (every table it can affect is marked). Any name resolves as the configured dialect
   resolves it, letter case included; a name that could mean two or more objects marks every

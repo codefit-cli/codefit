@@ -164,7 +164,42 @@ type Dialect struct {
 	// project that spells every name one way is reduced identically whatever
 	// it says.
 	IdentifierCase IdentifierCase
+
+	// ColumnDrop is what this dialect documents an ALTER TABLE … DROP COLUMN
+	// does to the indexes, keys and foreign keys that hold the column (ADR
+	// 0096). The reducer reproduces exactly what the rule says and marks the
+	// tables involved for everything else (dropcolumn.go).
+	ColumnDrop ColumnDropRule
 }
+
+// ColumnDropRule is how a dialect treats the objects that hold a dropped
+// column. Its zero value is the cautious one: a dialect that states nothing
+// reproduces nothing and marks.
+type ColumnDropRule int
+
+const (
+	// ColumnDropRefusedWhileUsed: the server refuses to drop a column while an
+	// index or a constraint uses it (SQL Server). A column the model holds in no index, key or foreign key is removed; one it holds in
+	// any means the model and the database disagree, and the tables involved
+	// are marked.
+	ColumnDropRefusedWhileUsed ColumnDropRule = iota
+	// ColumnDropTakesDependents: PostgreSQL — "Indexes and table constraints
+	// involving the column will be automatically dropped as well", and "You
+	// will need to say CASCADE if anything outside the table depends on the
+	// column". Every index, unique, primary key and foreign key of the table
+	// whose column list holds the column leaves the model whole; another
+	// table's foreign key that references it leaves only with CASCADE, and
+	// without CASCADE the statement is refused, so the tables are marked.
+	ColumnDropTakesDependents
+	// ColumnDropShortensPlainIndexes: MySQL — "If columns are dropped from a
+	// table, the columns are also removed from any index of which they are a
+	// part. If all columns that make up an index are dropped, the index is
+	// dropped as well." Reproduced only for plain, non-unique indexes: what
+	// happens to a primary key or a unique is not documented for the
+	// composite case (MariaDB refuses it), and a foreign key on the column, or
+	// one referencing it, is refused (errors 1828, 1829), so those mark.
+	ColumnDropShortensPlainIndexes
+)
 
 // CaseRule is how a dialect compares two spellings of one kind of name.
 type CaseRule int
@@ -258,6 +293,8 @@ func Postgres() Dialect {
 			Tables: CaseFoldsUnquoted, Columns: CaseFoldsUnquoted,
 			Indexes: CaseFoldsUnquoted, Constraints: CaseFoldsUnquoted,
 		},
+
+		ColumnDrop: ColumnDropTakesDependents,
 	}
 }
 
@@ -301,6 +338,8 @@ func MySQL() Dialect {
 			Tables: CaseBySetting, Columns: CaseInsensitive,
 			Indexes: CaseInsensitive, Constraints: CaseBySetting,
 		},
+
+		ColumnDrop: ColumnDropShortensPlainIndexes,
 	}
 }
 
@@ -342,5 +381,7 @@ func SQLServer() Dialect {
 			Tables: CaseBySetting, Columns: CaseBySetting,
 			Indexes: CaseBySetting, Constraints: CaseBySetting,
 		},
+
+		ColumnDrop: ColumnDropRefusedWhileUsed,
 	}
 }
