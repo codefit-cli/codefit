@@ -15,6 +15,28 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **A SQL name written in another case than its declaration now reaches the object the
+  database would reach.** The SQL parser compared every table, column, index and
+  constraint name as an exact string, so `ALTER TABLE users` or `CREATE INDEX … ON users`
+  after `CREATE TABLE Users` built a second, phantom table while the real one never got the
+  column or the index; `REFERENCES Parent(ID)` was not attached to `parent(id)` and the
+  foreign-key type finding disappeared; an index on `(PID)` did not cover a foreign key on
+  `pid`; `(email)` and `(EMAIL)` were not reported as duplicate indexes; `DROP COLUMN EMAIL`
+  did not remove `Email`. Names now resolve per dialect: PostgreSQL folds an unquoted name to
+  lower case and keeps a quoted one exact; MySQL compares column and index names without
+  case; a MySQL table or constraint name and every SQL Server name match their exact
+  spelling first, else the one object they match ignoring case. The model and the findings
+  keep the spelling of the declaration. When a name matches two or more objects that way,
+  or two distinct tables would be shown under one name (PostgreSQL's `Users` next to
+  `"Users"`), every table involved is marked structure-not-proven under a new reason, the
+  rules that read its indexes, keys and foreign keys abstain as they do on a table an
+  unresolved `DROP` marked, and the note of `codefit-scan-db` and of `codefit-scan-all`'s
+  `db` section names the tables and the reason. A PostgreSQL `DROP` of an index or a
+  constraint whose unquoted name differs only in case now removes it instead of marking.
+  A project that spells every name one way gets a byte-identical result. Folding is
+  ASCII-only and PostgreSQL's 63-byte truncation is not applied; the rules and limits are
+  item 16 of `db.sqlddl-dialect-limits` in `COVERAGE.md` and `codefit-coverage`.
+  ([ADR 0095](docs/decisions/0095-a-name-resolves-as-the-dialect-resolves-it.md))
 - **A `DROP` of an index or a constraint in a SQL migration now changes the audited
   schema.** A standalone `DROP INDEX` was skipped silently, and every
   `ALTER TABLE … DROP <word>` was read as a column drop with `<word>` as the column's
@@ -28,8 +50,7 @@ All notable changes to codefit are documented here. The format is based on
   one recorded object of the state just before it, removes exactly that object. When the
   name does not resolve, or could belong to more than one table — an auto-generated name codefit does not derive, a name no
   migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`,
-  a name that matches a recorded one only in another case (never removed: identifier case
-  is not folded yet), any unresolved drop, `IF EXISTS` included, on a table holding a
+  a name two or more recorded objects match only ignoring case, any unresolved drop, `IF EXISTS` included, on a table holding a
   MySQL/MariaDB constraint written with no name after `CONSTRAINT` (whose reduction is
   unchanged and still loses its uniqueness, key or foreign key) — the table it can affect is marked structure-not-proven under a new
   reason (a `DROP INDEX` that no table could hold is only declared), and on such a table the

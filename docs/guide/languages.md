@@ -221,13 +221,25 @@ Concretely, on `main` — so you know exactly what to expect without reading
   object codefit recorded while reading (`CREATE INDEX <name>`, `CONSTRAINT <name> …`).
   These mark instead — an auto-generated name such as `<table>_<column>_fkey`, a name no
   migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`
-  (always), a name that matches a recorded one only in another case, a name more than one
-  table could hold: the table or tables the drop can affect are marked
+  (always), a name two or more recorded objects match only ignoring case, a name more than
+  one table could hold: the table or tables the drop can affect are marked
   structure-not-proven, the rules that read their indexes, keys and foreign keys stay
   silent on them, and the scan note names the table and the reason. An `IF EXISTS` drop of
   a name nothing on the table could carry changes nothing, and a `DROP INDEX` that no table
   could hold is only declared in the note. The forms, verdicts and limits
   are under `db.sqlddl-drop-index-and-constraint` in [COVERAGE.md](../../COVERAGE.md).
+
+  A name written in another case than its declaration resolves the way the configured
+  dialect resolves it: PostgreSQL folds an unquoted name to lower case and keeps a quoted
+  one exact; MySQL compares column and index names without case; a MySQL table or
+  constraint name and every SQL Server name match their exact spelling first, else the one
+  object they match ignoring case. So `ALTER TABLE users` after `CREATE TABLE Users` adds
+  the column to that table, and `REFERENCES Parent(ID)` is attached to `parent(id)`; the
+  model and the findings keep the spelling of the declaration. When a name matches two or
+  more objects that way, or two distinct tables would be shown under one name, every table
+  involved is marked structure-not-proven and the note says so. Folding is ASCII-only, and
+  PostgreSQL's 63-byte truncation is not applied; the rules and limits are item 16 of
+  `db.sqlddl-dialect-limits` in [COVERAGE.md](../../COVERAGE.md).
 
   codefit audits the schema's **structural quality** (keys, indexes, column shape, and
   name-heuristic smells), **view** sensitive-column exposure, the **routine bodies** of
