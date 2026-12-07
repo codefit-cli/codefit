@@ -2179,8 +2179,8 @@ exists to prevent — so they get their own answer
     modeled whatever the spelling; a trigger's table and a partition child's
     parent (`Partitioning.Of`) are kept as written; paradigm detection, the
     schema gate and the 3NF suppression still read a marked table's foreign
-    keys; what `DROP COLUMN` does to the indexes, keys and foreign keys that
-    contain the column.
+    keys. (What `DROP COLUMN` does to the indexes, keys and foreign keys that
+    contain the column is `db.sqlddl-drop-index-and-constraint`, ADR 0096.)
 - **Schema-file encoding, and the source-level floor under it (ADR 0044).** [id: db.schema-file-encoding]
   - *What is read.* codefit decodes the three **byte-order-marked** encodings
     before any tokenizer sees a schema file: UTF-8 (`EF BB BF`), UTF-16LE
@@ -2308,13 +2308,14 @@ exists to prevent — so they get their own answer
     drops is still reported as having contributed nothing. (ADR 0094 later changed
     how a `DROP` of an **index or a constraint** is reduced — see the next entry;
     a `DROP TABLE` is reduced as before.)
-- **`DROP` of an index or a constraint (ADR 0094).** [id: db.sqlddl-drop-index-and-constraint]
-  In SQL migrations only `ALTER TABLE … DROP CONSTRAINT` (or T-SQL's bare
-  `DROP <name>`) and a standalone `DROP INDEX` remove an object, and only when
-  the name resolves to **exactly one** recorded object. MySQL's
+- **`DROP` of an index, a constraint or a column (ADR 0094, ADR 0096).** [id: db.sqlddl-drop-index-and-constraint]
+  In SQL migrations `ALTER TABLE … DROP CONSTRAINT` (or T-SQL's bare
+  `DROP <name>`) and a standalone `DROP INDEX` remove an object only when
+  the name resolves to **exactly one** recorded object, and `DROP COLUMN` takes
+  the objects holding the column only as the dialect documents. MySQL's
   `ALTER TABLE … DROP INDEX | KEY | PRIMARY KEY | FOREIGN KEY` always marks the
   table; a name that is unresolved, or that more than one object or table could
-  carry, marks the table or tables it can affect structure-not-proven: rules reading their indexes, keys or foreign keys
+  carry, and a column drop codefit does not reproduce, mark the table or tables it can affect structure-not-proven: rules reading their indexes, keys or foreign keys
   abstain, and the note says so. A `DROP INDEX` that no table could hold is only
   declared in the note.
   Before this, a standalone `DROP INDEX` was skipped silently and every
@@ -2393,8 +2394,67 @@ exists to prevent — so they get their own answer
     cross's declared exception (it does not consult the completeness signal) is
     never said of it. A migration file made only of resolved drops is declared as
     such in the note, never as data or permissions.
-  - **Not handled:** what `DROP COLUMN` does to the indexes, keys and foreign keys
-    that contain the column; paradigm detection, the schema gate and the
+  - **`DROP COLUMN` (ADR 0096).** Before this, `ALTER TABLE … DROP [COLUMN] <name>`
+    removed the column from the model and left every index, unique, primary key
+    and foreign key that held it, on a table still proven, so the rules reasoned
+    over objects the database no longer had. Every place the model names a
+    column is now read: an index's or a unique's column list, the primary key,
+    the table's own foreign keys, every foreign key of any table that references
+    the column (one with no column list references the primary key), and the
+    partitioning key. The column is resolved under the dialect's case rule
+    (`db.sqlddl-dialect-limits`, item 16); a name that may be two columns
+    differing only in case removes none and marks the table.
+    - *PostgreSQL* (`Dialect.ColumnDrop` = TakesDependents): every index, unique,
+      primary key and foreign key whose column list holds the column is dropped
+      whole with it, a multi-column one included; another table's foreign key
+      that references the column is removed only with `CASCADE`, and without
+      `CASCADE` (the database refuses the statement) the table and the
+      referencing table are marked.
+    - *MySQL* (ShortensPlainIndexes): the column leaves each plain, non-unique
+      index, and an index left with no column is removed; a primary key, a
+      unique, a foreign key on the column or one that references it marks the
+      tables involved.
+    - *SQL Server* (RefusedWhileUsed): when any index, key, foreign key or the
+      partitioning holds the column, the table and the referencing tables are
+      marked; otherwise only the column leaves.
+    - Everywhere, a column of the partitioning key marks the table.
+    - *Forms read:* `DROP COLUMN` and the bare `DROP <name>` (PostgreSQL, MySQL),
+      `IF EXISTS`, `CASCADE` or `RESTRICT`, and several drops in one `ALTER`,
+      applied in order. The words are read as tokens, so a bare column whose
+      name only starts with the letters `COLUMN` is that column (before,
+      `DROP columnx` removed nothing and left the index on `columnx` on a proven
+      table).
+    - An object removed this way leaves through the same path a `DROP` of it
+      takes, so its recorded name goes with it, and a column dropped and
+      re-added does not get the old objects back.
+    - *Parts the model does not keep* — a partial index's `WHERE` predicate, an
+      `INCLUDE` list, an expression index, the text after a key's column list,
+      a MySQL prefix or functional key part — are kept as text and searched for
+      the column's name under the dialect's case rule (string literals skipped,
+      a quoted name read whole); a mention marks the table and never removes
+      anything itself (PostgreSQL still drops whole an object whose column list
+      holds the column).
+    - *Marks* — reason *"a DROP COLUMN on this table, or on a table its foreign
+      key references, removes a column that …"*, with the statement and its
+      `file:line` — every case above that is not reproduced. The column still
+      leaves the model, what the rule does decide is still applied, and every
+      object it could not decide about stays; the same rules abstain as on a
+      table marked for an unresolved drop.
+    - A migration file whose drops were all reproduced this way is declared as
+      such in the note; a file that only drops columns nothing holds is
+      reported as before this change.
+  - **Not handled:** what `DROP COLUMN` does to a `CHECK`, `EXCLUDE` or
+    `DEFAULT` constraint, a view, a trigger, a generated column or statistics
+    (the model holds none of them; their recorded names stay); a PostgreSQL
+    partition attached with `ATTACH PARTITION` or a child table by inheritance,
+    which do not lose the column with the parent here; a PostgreSQL whole-row
+    reference in an index expression or predicate (the table's name, not the
+    column's); T-SQL's list form `DROP COLUMN a, b`, which stays marked with the
+    statement-could-not-be-reduced reason; a MySQL single-column unique, which
+    marks rather than being reproduced; T-SQL default constraints, which are not
+    modeled, so a drop SQL Server would refuse for one is applied; a clustered
+    columnstore index, which has no column list, so a drop on its table only
+    removes the column; paradigm detection, the schema gate and the
     3NF suppression still read a drop-marked table's foreign keys, so a foreign
     key the database no longer has can still give a role to another, proven
     table (as before this change, which never removed the foreign key at all);

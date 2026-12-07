@@ -15,6 +15,27 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **An `ALTER TABLE … DROP COLUMN` in a SQL migration now takes the indexes, keys and
+  foreign keys that held the column, as the dialect does, or marks the tables.** The SQL
+  parser removed only the column: an index, a unique, a primary key or a foreign key on it
+  stayed in the audited schema, another table's foreign key that referenced it stayed, and
+  the table stayed proven, so a missing-index finding or a no-primary-key finding stayed
+  silent and a foreign key was reported on a column that no longer existed. Dropping the
+  column and adding it again re-attached the old index. Now PostgreSQL drops every index
+  and key whose column list holds the column, whole, and another table's foreign key only
+  with `CASCADE`; MySQL takes the column out of plain indexes. Every other case the
+  database documents differently or refuses — a MySQL unique, primary key or foreign key,
+  any held column under SQL Server, a column of the partitioning key, a PostgreSQL drop a
+  foreign key elsewhere blocks without `CASCADE`, an index predicate or `INCLUDE` list that
+  names the column — marks the tables involved structure-not-proven under a new reason,
+  the rules that read their indexes, keys and foreign keys abstain as they do on a table
+  an unresolved `DROP` marked, and the note of `codefit-scan-db` and of
+  `codefit-scan-all`'s `db` section names the tables and the reason. A bare `DROP columnx`
+  now drops the column `columnx` (it used to look for a column `x`). A project that drops
+  no column an index, a key or a foreign key holds gets a byte-identical result. The rules
+  and limits are in `db.sqlddl-drop-index-and-constraint` in `COVERAGE.md` and
+  `codefit-coverage`.
+  ([ADR 0096](docs/decisions/0096-a-column-drop-takes-what-the-dialect-documents.md))
 - **A SQL name written in another case than its declaration now reaches the object the
   database would reach.** The SQL parser compared every table, column, index and
   constraint name as an exact string, so `ALTER TABLE users` or `CREATE INDEX … ON users`

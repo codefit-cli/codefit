@@ -226,7 +226,11 @@ Concretely, on `main` — so you know exactly what to expect without reading
   structure-not-proven, the rules that read their indexes, keys and foreign keys stay
   silent on them, and the scan note names the table and the reason. An `IF EXISTS` drop of
   a name nothing on the table could carry changes nothing, and a `DROP INDEX` that no table
-  could hold is only declared in the note. The forms, verdicts and limits
+  could hold is only declared in the note. An `ALTER TABLE … DROP COLUMN` takes the
+  indexes, keys and foreign keys that hold the column only as the configured dialect
+  documents — PostgreSQL drops them with it (another table's foreign key only with
+  `CASCADE`), MySQL takes the column out of plain indexes — and every other case marks the
+  tables involved structure-not-proven, the same way. The forms, verdicts and limits
   are under `db.sqlddl-drop-index-and-constraint` in [COVERAGE.md](../../COVERAGE.md).
 
   A name written in another case than its declaration resolves the way the configured
