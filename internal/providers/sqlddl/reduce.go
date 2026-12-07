@@ -95,11 +95,18 @@ type builder struct {
 	// the neutral model stays name-free and every existing output unchanged.
 	names map[*db.Table]*tableNames
 
-	// renamed maps a table name a rename introduced to the tables the model
-	// still holds under their older name (ADR 0094, drop.go). It is consulted
-	// only by a DROP of an index or a constraint, so a project that drops
-	// nothing is reduced exactly as before.
+	// renamed maps a table name a rename introduced (keyed like b.tables) to
+	// the tables the model still holds under their older name (ADR 0094,
+	// drop.go). It is consulted only by a DROP of an index or a constraint, so
+	// a project that drops nothing is reduced exactly as before.
 	renamed map[string][]*db.Table
+
+	// body is the table whose CREATE TABLE body is being read, and
+	// bodyPending the column lists of its constraints, resolved once the whole
+	// body is read: a constraint may name a column declared after it (ADR
+	// 0095, attachColumns).
+	body        *db.Table
+	bodyPending []func()
 }
 
 func newBuilder(dialect *Dialect) *builder {
@@ -145,6 +152,11 @@ func (b *builder) account(file string, outcome db.StatementOutcome) {
 }
 
 func (b *builder) schema() *db.Schema {
+	// The references that can point forward — a foreign key to a table
+	// created later — are attached once the replay is over, and then the
+	// tables the model would show under one name are marked (ADR 0095).
+	b.attachReferences()
+	b.markSharedNames()
 	s := &db.Schema{Views: b.views, Procedures: b.procs, Triggers: b.trigs, Unreduced: b.unreduced, Withheld: b.withheld}
 	for _, name := range b.order {
 		if t := b.tables[name]; t != nil {
@@ -518,7 +530,7 @@ func (b *builder) apply(file string, st stmt) bool {
 		// never had to make. Only its NAME is kept, reducer-internally, so the
 		// ALTER TABLE pg_dump writes for it is not mistaken for a table
 		// (ADR 0045).
-		b.nonTableRelations[normalizeName(reCreateSequence.FindStringSubmatch(st.text)[1])] = true
+		b.nonTableRelations[b.tableKey(parseIdent(reCreateSequence.FindStringSubmatch(st.text)[1]))] = true
 	case strings.HasPrefix(head, "alter table"):
 		b.applyAlterTable(file, st)
 	case reDataOrPermissionHead.MatchString(st.text):
@@ -544,14 +556,15 @@ func (b *builder) apply(file string, st stmt) bool {
 	case reCreateColumnstoreIndex.MatchString(st.text):
 		b.applyCreateColumnstoreIndex(file, st)
 	case reView.MatchString(st.text):
-		name := normalizeName(reView.FindStringSubmatch(st.text)[1])
+		viewName := parseIdent(reView.FindStringSubmatch(st.text)[1])
+		name := viewName.shown
 		// Same registration as reCreateSequence above, and for the same
 		// statement: pg_dump writes "ALTER TABLE public.<view> OWNER TO <role>"
 		// for every view it dumps. Measured on the vendored Pagila corpus,
 		// where 8 of the 21 phantom tables were views (actor_info,
 		// customer_list, film_list, …) — the same mechanism as the sequences,
 		// at the same call site (ADR 0045).
-		b.nonTableRelations[name] = true
+		b.nonTableRelations[b.tableKey(viewName)] = true
 		b.views = append(b.views, db.View{Name: name, Pos: pos, Body: viewBody(st)})
 	case reRoutine.MatchString(st.text):
 		b.procs = append(b.procs, db.Procedure{Name: routineName(reRoutine.FindStringSubmatch(st.text)[1]), Pos: pos, Body: routineBody(st)})
@@ -563,7 +576,7 @@ func (b *builder) apply(file string, st stmt) bool {
 		}
 		b.trigs = append(b.trigs, trig)
 	case reDropTable.MatchString(st.text):
-		b.dropTable(normalizeName(reDropTable.FindStringSubmatch(st.text)[1]))
+		b.applyDropTable(parseIdent(reDropTable.FindStringSubmatch(st.text)[1]), st.text, pos)
 	case reDropIndex.MatchString(st.text):
 		// A standalone DROP INDEX. It used to reach default: and vanish, so
 		// the model kept an index the database no longer had (ADR 0094).
@@ -723,8 +736,15 @@ func (b *builder) triggerBody(st stmt) db.Body {
 // unproven table in a project, collapsing their baseline fingerprints into
 // one. Matches the Prisma provider's own construction site
 // (prismaschema.go:145), which has always set Pos).
-func (b *builder) getTable(name string, pos db.Pos) (*db.Table, bool) {
-	t := b.tables[name]
+//
+// The table is registered under its declared spelling (Table.Name) and keyed by
+// the dialect's case rule (ADR 0095), so a later reference in another case
+// finds it and two tables the database keeps apart stay apart. text is the
+// statement that put the table in the model, kept for a mark on the table as a
+// whole.
+func (b *builder) getTable(name ident, text string, pos db.Pos) (*db.Table, bool) {
+	key := b.tableKey(name)
+	t := b.tables[key]
 	created := t == nil
 	if created {
 		// Complete starts true (N1, design §1-D1b): db.Table.Complete's zero
@@ -736,47 +756,69 @@ func (b *builder) getTable(name string, pos db.Pos) (*db.Table, bool) {
 		// the two call sites that can create a table this way, never by
 		// flipping this default (that IS the N1 trap and would mute the
 		// whole dimension).
-		t = &db.Table{Name: name, Pos: pos, Complete: true}
-		b.tables[name] = t
-		b.order = append(b.order, name)
+		t = &db.Table{Name: name.shown, Pos: pos, Complete: true}
+		b.tables[key] = t
+		b.order = append(b.order, key)
+		b.namesOf(t).decl = text
 	}
 	return t, created
 }
 
-// isKnownNonTable reports whether name is a relation THIS PARSE ALREADY READ
-// that is not a table — a sequence or a (materialized) view — and that no
-// CREATE TABLE has declared (ADR 0045).
+// referencedTable resolves the table a statement that REFERENCES a table
+// (ALTER TABLE, CREATE INDEX … ON) acts on, and reports whether the statement
+// goes on. It is the one place such a statement can materialize a table:
 //
-// It is the one predicate guarding every site that can materialize a table from
-// a REFERENCE rather than from a declaration: applyAlterTable, applyCreateIndex,
-// applyCreateColumnstoreIndex and markUnrecognizedIndexShape. All four used to
-// call getTable on a name they had never seen declared, which is correct when
-// the name really is a table nobody declared in the scanned files
-// (ReasonTableNeverDeclared) and a pure fabrication when codefit itself read the
-// CREATE SEQUENCE or CREATE VIEW that name belongs to.
+//   - a relation this parse read as a sequence or a view (ADR 0045): nothing,
+//     the statement is not about a table;
+//   - a spelling that may name several tables (ADR 0095): every one of them is
+//     marked and the statement is applied to none;
+//   - the table it names, or — when it names none — a table created here and
+//     marked ReasonTableNeverDeclared (F4, 4R ledger obs #1282): no CREATE
+//     TABLE declared it, and an absence-based rule must not affirm over it.
 //
-// The table check comes FIRST and is not redundant: it keeps the guard to
-// "decline to CREATE", never "ignore a table already in the model", which is
-// what makes the rule safe under normalizeName's schema-qualifier stripping (a
-// view public.x and a table other.x collapse to one name; whichever was declared
-// as a TABLE wins, and nothing already modeled is dropped).
-func (b *builder) isKnownNonTable(name string) bool {
-	if _, isTable := b.tables[name]; isTable {
-		return false
+// The guard against materializing a non-table is driven by POSITIVE EVIDENCE
+// (codefit read the CREATE SEQUENCE / CREATE VIEW itself), never by the action
+// being harmless, and it only ever declines to CREATE an entry: a name already
+// known as a TABLE takes the ordinary path untouched, which is what makes it
+// safe under normalizeName's schema-qualifier stripping.
+func (b *builder) referencedTable(name ident, text string, pos db.Pos) (*db.Table, bool) {
+	l := b.lookupTable(name)
+	switch {
+	case l.nonTable:
+		return nil, false
+	case len(l.ambiguous) > 0:
+		markAmbiguous(l.ambiguous, text, pos)
+		return nil, false
+	case l.t != nil:
+		return l.t, true
 	}
-	return b.nonTableRelations[name]
+	t, _ := b.getTable(name, text, pos)
+	t.MarkUnproven(db.ReasonTableNeverDeclared, text, pos)
+	return t, true
 }
 
-func (b *builder) dropTable(name string) {
-	t, ok := b.tables[name]
+// applyDropTable removes the table a DROP TABLE names. One it may name among
+// several is not removed: every candidate is marked (ADR 0095).
+func (b *builder) applyDropTable(name ident, text string, pos db.Pos) {
+	l := b.lookupTable(name)
+	switch {
+	case len(l.ambiguous) > 0:
+		markAmbiguous(l.ambiguous, text, pos)
+	case l.t != nil:
+		b.dropTable(b.keyOf(l.t))
+	}
+}
+
+func (b *builder) dropTable(key string) {
+	t, ok := b.tables[key]
 	if !ok {
 		return
 	}
 	delete(b.names, t)
-	delete(b.tables, name)
+	delete(b.tables, key)
 	kept := b.order[:0]
 	for _, n := range b.order {
-		if n != name {
+		if n != key {
 			kept = append(kept, n)
 		}
 	}
@@ -966,9 +1008,12 @@ func maskNonTopLevel(s string) string {
 // applyCreateTable hands it after any run-on residual has been cut away.
 func (b *builder) reduceCreateTable(file string, st stmt) {
 	loc := reCreateTable.FindStringSubmatchIndex(st.text)
-	name := normalizeName(st.text[loc[4]:loc[5]])
+	name := parseIdent(st.text[loc[4]:loc[5]])
 	ifNotExists := loc[2] != -1
-	if existing, exists := b.tables[name]; exists {
+	// A declaration matches an existing table only under the same key: under
+	// a setting-dependent rule two declarations differing in case are two
+	// tables (ADR 0095).
+	if existing, exists := b.tables[b.tableKey(name)]; exists {
 		// AJUSTE 1: an existing table + explicit IF NOT EXISTS → skip the
 		// WHOLE statement silently. The first CREATE wins; no Frankenstein
 		// merge. This IS a declared, recognized skip (ADR 0018): the SQL
@@ -1004,16 +1049,22 @@ func (b *builder) reduceCreateTable(file string, st stmt) {
 		// malformed body: still register the table, no columns, and record
 		// the drop (D2 site 3, design §2) — the parser could not read this
 		// table's constraint set at all.
-		t, _ := b.getTable(name, db.Pos{File: file, Line: st.line})
+		t, _ := b.getTable(name, st.text, db.Pos{File: file, Line: st.line})
 		t.MarkUnproven(db.ReasonMalformedTableBody, st.text, db.Pos{File: file, Line: st.line})
 		return
 	}
-	t, _ := b.getTable(name, db.Pos{File: file, Line: st.line})
+	t, _ := b.getTable(name, st.text, db.Pos{File: file, Line: st.line})
+	b.body, b.bodyPending = t, nil
 	for _, p := range splitTopLevelParts(inner) {
 		// p.textOff(), never p.off: the comma boundary sits before the newline
 		// that precedes the item's own text (ADR 0045).
 		line := st.line + strings.Count(st.text[:innerStart+p.textOff()], "\n")
 		b.applyTableItem(t, p.text, db.Pos{File: file, Line: line})
+	}
+	pending := b.bodyPending
+	b.body, b.bodyPending = nil, nil
+	for _, resolve := range pending {
+		resolve()
 	}
 	// Partitioning is declared in the TAIL — the text after the body's
 	// matching ')' — in all three dialects, never inside the body. Reading
@@ -1128,7 +1179,7 @@ func (b *builder) partitionSchemeClause(tail string, m []int) db.Partitioning {
 func (b *builder) applyCreateTablePartitionOf(file string, st stmt) {
 	m := reCreateTablePartitionOf.FindStringSubmatch(st.text)
 	pos := db.Pos{File: file, Line: st.line}
-	t, _ := b.getTable(normalizeName(m[1]), pos)
+	t, _ := b.getTable(parseIdent(m[1]), st.text, pos)
 	t.Partitioning = db.Partitioning{
 		Declaration: partitionOfDeclaration(st.text),
 		Of:          normalizeName(m[2]),
@@ -1303,7 +1354,7 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 	case strings.HasPrefix(up, "PRIMARY KEY"), strings.HasPrefix(up, "UNIQUE"),
 		strings.HasPrefix(up, "FOREIGN KEY"), strings.HasPrefix(up, "CHECK"),
 		strings.HasPrefix(up, "EXCLUDE"), strings.HasPrefix(up, "PARTITION"):
-		b.applyTableConstraint(t, item, "", pos)
+		b.applyTableConstraint(t, item, ident{}, pos)
 	case (kw == "KEY" || kw == "INDEX" || kw == "FULLTEXT" || kw == "SPATIAL") && b.isInlineKeyIndexForm(item):
 		// MySQL inline secondary-index shorthand: KEY name (cols), INDEX name
 		// (cols), FULLTEXT KEY/INDEX (cols), SPATIAL KEY/INDEX (cols) — a
@@ -1323,7 +1374,7 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 		// words) is unambiguous: quoting is canonicalized to a leading '"' by
 		// split() before reduce.go ever sees it, so it never matches this bare,
 		// unquoted leadingKeyword check either way.
-		b.applyTableConstraint(t, item, "", pos)
+		b.applyTableConstraint(t, item, ident{}, pos)
 	default:
 		b.applyColumn(t, item, pos)
 	}
@@ -1647,7 +1698,7 @@ func leadingKeyword(s string) string {
 // every dialect; it must therefore stay dialect-free CODE.
 //
 // FABRICATION GUARD (tsql-alter-add-constraint): the key-declaring forms all
-// read their columns from a BALANCED parenthesized list (parenCols). When
+// read their columns from a BALANCED parenthesized list (parenIdents). When
 // that list cannot be read at all — absent, unbalanced, or empty — the
 // constraint is NOT reduced to a silently empty key/index: it falls to the
 // honest-abstention floor (MarkUnproven, ADR 0034), the same floor a
@@ -1656,28 +1707,33 @@ func leadingKeyword(s string) string {
 // reads as "this table declares no primary key", so it would AFFIRM an
 // absence over DDL the reducer merely failed to read: the very class of false
 // affirmation the completeness contract exists to prevent.
-func (b *builder) applyTableConstraint(t *db.Table, c, name string, pos db.Pos) {
+//
+// Every column list it reads is attached to t's declared columns under the
+// dialect's case rule (ADR 0095, attachColumns).
+func (b *builder) applyTableConstraint(t *db.Table, c string, name ident, pos db.Pos) {
 	up := strings.ToUpper(strings.TrimSpace(c))
 	kw := leadingKeyword(c)
 	switch {
 	case strings.HasPrefix(up, "PRIMARY KEY"):
-		cols := parenCols(c)
+		cols := parenIdents(c)
 		if len(cols) == 0 {
 			t.MarkUnproven(db.ReasonUnreducedTableStatement, c, pos)
 			return
 		}
-		t.PrimaryKey = cols
+		t.PrimaryKey = identsShown(cols)
 		b.recordPK(t, name)
+		b.attachColumns(t, cols, c, pos, func(resolved []string) { t.PrimaryKey = resolved })
 	case strings.HasPrefix(up, "UNIQUE"):
-		cols := parenCols(c)
+		cols := parenIdents(c)
 		if len(cols) == 0 {
 			t.MarkUnproven(db.ReasonUnreducedTableStatement, c, pos)
 			return
 		}
-		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: cols, Unique: true, Method: indexMethodOutsideParens(c)})
-		b.recordIndex(t, bodyIndexName(name, c), originConstraint)
+		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: identsShown(cols), Unique: true, Method: indexMethodOutsideParens(c)})
+		b.recordIndex(t, b.bodyIndexName(name, c), originConstraint, c, pos)
+		b.attachIndexColumns(t, cols, c, pos)
 	case strings.HasPrefix(up, "FOREIGN KEY"):
-		fk, ok := parseForeignKey(c, pos)
+		fk, cols, ref, ok := parseForeignKey(c, pos)
 		if !ok {
 			t.MarkUnproven(db.ReasonUnreducedTableStatement, c, pos)
 			return
@@ -1686,7 +1742,9 @@ func (b *builder) applyTableConstraint(t *db.Table, c, name string, pos db.Pos) 
 		// Only a CONSTRAINT name names the foreign key: MySQL's own
 		// `FOREIGN KEY <index_name> (…)` names its INDEX, and whether that
 		// name also became the constraint's depends on the server version.
-		b.recordFK(t, name)
+		b.recordFK(t, name, ref)
+		i := len(t.ForeignKeys) - 1
+		b.attachColumns(t, cols, c, pos, func(resolved []string) { t.ForeignKeys[i].Columns = resolved })
 	case kw == "KEY" || kw == "INDEX" || kw == "FULLTEXT" || kw == "SPATIAL":
 		// MySQL inline KEY/INDEX/FULLTEXT KEY/SPATIAL KEY shorthand (task
 		// I4b) — recorded as a plain (non-unique) index by its base columns.
@@ -1695,13 +1753,14 @@ func (b *builder) applyTableConstraint(t *db.Table, c, name string, pos db.Pos) 
 		// either before the column list (index_type) or after it
 		// (index_option) — indexMethodOutsideParens reads either position,
 		// same convention as the standalone CREATE INDEX capture site.
-		cols := parenCols(c)
+		cols := parenIdents(c)
 		if len(cols) == 0 {
 			t.MarkUnproven(db.ReasonUnreducedTableStatement, c, pos)
 			return
 		}
-		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: cols, Unique: false, Method: indexMethodOutsideParens(c)})
-		b.recordIndex(t, bodyIndexName(name, c), originIndex)
+		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: identsShown(cols), Unique: false, Method: indexMethodOutsideParens(c)})
+		b.recordIndex(t, b.bodyIndexName(name, c), originIndex, c, pos)
+		b.attachIndexColumns(t, cols, c, pos)
 	case kw == "CHECK" || kw == "EXCLUDE" || kw == "PARTITION":
 		// Declared, RECOGNIZED skips (ADR 0018) — known not to be a
 		// key/index/column, so this is NOT incompleteness. Recording these
@@ -1711,7 +1770,7 @@ func (b *builder) applyTableConstraint(t *db.Table, c, name string, pos db.Pos) 
 		// A NAMED CHECK or EXCLUDE is still a constraint a later DROP
 		// CONSTRAINT can name, so its name is kept (ADR 0094): without it,
 		// dropping a named CHECK would mark its table for nothing. PARTITION
-		// is never written with a CONSTRAINT name, so name is "" there.
+		// is never written with a CONSTRAINT name, so name is unnamed there.
 		b.recordOther(t, name)
 	default:
 		// A genuinely UNRECOGNIZED table constraint form — the dispatch does
@@ -1728,8 +1787,9 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 		return
 	}
 	rawType, mods := splitTypeAndMods(rest, b.dialect.Modifiers)
+	id := parseIdent(name)
 	col := db.Column{
-		Name:    normalizeName(name),
+		Name:    id.shown,
 		DBName:  "",
 		Pos:     pos,
 		RawType: strings.TrimSpace(rawType),
@@ -1744,7 +1804,13 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 	// see, since nothing is dropped (ADR 0034 §2.6).
 	upMods := strings.ToUpper(maskNonTopLevel(mods))
 	col.Nullable = !strings.Contains(upMods, "NOT NULL") && !strings.Contains(upMods, "PRIMARY KEY")
+	// A column the table already holds under a spelling the dialect makes one
+	// name, or a distinct column it would show identically, is a pair the
+	// model cannot hold as written (ADR 0095): the table is marked.
+	b.markColumnCollision(t, id, def, pos)
 	t.Columns = append(t.Columns, col)
+	n := b.namesOf(t)
+	n.cols[len(n.cols)-1] = id
 	// The column's own `CONSTRAINT <name> <kind>` clauses, so a later DROP
 	// CONSTRAINT can name the object each one declares (ADR 0094).
 	inline := inlineConstraintNames(mods)
@@ -1755,17 +1821,18 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 	}
 	if containsWord(upMods, "UNIQUE") {
 		t.Indexes = append(t.Indexes, db.Index{Pos: pos, Columns: []string{col.Name}, Unique: true})
-		b.recordIndex(t, inline.unique, originConstraint)
+		b.recordIndex(t, inline.unique, originConstraint, def, pos)
 	}
 	// REFERENCES needs the ORIGINAL text (its referenced columns live inside
 	// the parens the mask blanks), so the mask is used only to require that the
 	// keyword itself sits at top level.
 	if m := reReferences.FindStringSubmatchIndex(mods); m != nil && isTopLevelOffset(mods, m[0]) {
+		refTable, refCols := parseIdent(mods[m[2]:m[3]]), splitIdentList(mods[m[4]:m[5]])
 		t.ForeignKeys = append(t.ForeignKeys, db.ForeignKey{
 			Pos: pos, Columns: []string{col.Name},
-			RefTable: normalizeName(mods[m[2]:m[3]]), RefColumns: splitIdents(mods[m[4]:m[5]]),
+			RefTable: refTable.shown, RefColumns: identsShown(refCols),
 		})
-		b.recordFK(t, inline.fk)
+		b.recordFK(t, inline.fk, &fkReference{table: refTable, cols: refCols, text: def, pos: pos})
 	}
 	for _, other := range inline.others {
 		b.recordOther(t, other)
@@ -1791,8 +1858,11 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 		b.unreduced = append(b.unreduced, db.Unreduced{Text: st.text, Pos: db.Pos{File: file, Line: st.line}})
 		return
 	}
-	name := normalizeName(m[1])
-	if b.isKnownNonTable(name) {
+	t, ok := b.referencedTable(parseIdent(m[1]), st.text, db.Pos{File: file, Line: st.line})
+	if !ok {
+		// A spelling that may name several tables marked every one of them
+		// (ADR 0095) and is applied to none. Otherwise:
+		//
 		// This ALTER TABLE names a relation this parse ALREADY READ and that is
 		// not a table — a sequence or a view (ADR 0045). PostgreSQL's ALTER
 		// TABLE accepts every relation kind for its ownership actions, and
@@ -1815,16 +1885,12 @@ func (b *builder) applyAlterTable(file string, st stmt) {
 		// TABLE takes the ordinary path untouched.
 		return
 	}
-	t, created := b.getTable(name, db.Pos{File: file, Line: st.line})
-	if created {
-		// F4 (4R ledger obs #1282, "the false affirmation survives, path
-		// 2"): this ALTER TABLE is the FIRST time this name was ever seen —
-		// no CREATE TABLE declared it. Recording it here, not by defaulting
-		// Complete to false (the N1 trap), keeps every genuinely-declared
-		// table unaffected while stopping DB-050 from affirming over a
-		// table it never actually read.
-		t.MarkUnproven(db.ReasonTableNeverDeclared, st.text, db.Pos{File: file, Line: st.line})
-	}
+	// F4 (4R ledger obs #1282, "the false affirmation survives, path 2"): when
+	// this ALTER TABLE is the FIRST time this name was ever seen — no CREATE
+	// TABLE declared it — referencedTable created the table marked
+	// ReasonTableNeverDeclared. Recording it there, not by defaulting Complete
+	// to false (the N1 trap), keeps every genuinely-declared table unaffected
+	// while stopping DB-050 from affirming over a table it never actually read.
 	// offset of the action group within the statement, for per-action line numbers
 	actOff := strings.Index(st.text, m[2])
 	// inAddList tracks whether the part just applied was an ADD whose item
@@ -1969,19 +2035,27 @@ func (b *builder) applyAlterAdd(t *db.Table, item string, pos db.Pos) bool {
 	case kw == "CONSTRAINT":
 		b.applyConstraintItem(t, item, pos)
 	case kw == "PRIMARY" || kw == "UNIQUE" || kw == "FOREIGN" || kw == "CHECK" || kw == "EXCLUDE":
-		b.applyTableConstraint(t, item, "", pos)
+		b.applyTableConstraint(t, item, ident{}, pos)
 	case (kw == "KEY" || kw == "INDEX" || kw == "FULLTEXT" || kw == "SPATIAL") && b.isInlineKeyIndexForm(item):
 		// ADD KEY idx (cols) / ADD INDEX idx (cols) / ADD FULLTEXT KEY (cols) /
 		// ADD SPATIAL KEY (cols) — MySQL's secondary-index shorthand via ALTER
 		// TABLE. Same TypeMap-driven discriminator as applyTableItem's inline
 		// case: without it, a column legitimately named key/index would be
 		// misread as an index (Unit I rework, C2).
-		b.applyTableConstraint(t, item, "", pos)
+		b.applyTableConstraint(t, item, ident{}, pos)
 	default:
 		rest := trimPrefixFold(item, "COLUMN")
 		rest = trimPrefixFold(rest, "IF NOT EXISTS")
 		name, _ := firstToken(rest)
-		if hasColumn(t, normalizeName(name)) {
+		at, ambiguous := b.findColumn(t, parseIdent(name))
+		if ambiguous {
+			// The column it adds may be one of several the table holds that
+			// differ only in case (ADR 0095): nothing is added, and the table
+			// is marked.
+			t.MarkUnproven(db.ReasonAmbiguousName, item, pos)
+			return false
+		}
+		if at >= 0 {
 			// Idempotent add: the column is already in the model, so adding
 			// nothing is the CORRECT reduction. This is the branch the whole
 			// census exists for — a Flyway migration made only of guarded
@@ -2050,7 +2124,7 @@ func (b *builder) applyAlterAction(t *db.Table, act string, pos db.Pos) partOutc
 		rest = trimPrefixFold(rest, "COLUMN")
 		rest = trimPrefixFold(rest, "IF EXISTS")
 		name, _ := firstToken(rest)
-		dropColumn(t, normalizeName(name))
+		b.dropColumn(t, parseIdent(name), act, pos)
 	case isAlterActionRecognizedSkip(up), isConstraintCheckToggle(act):
 		// ALTER COLUMN / RENAME / OWNER / ENABLE / DISABLE / CLUSTER / SET /
 		// RESET / VALIDATE / NO … — declared, RECOGNIZED skips (N2): known
@@ -2102,8 +2176,19 @@ func isConstraintCheckToggle(act string) bool {
 // helper is what keeps that guaranteed rather than merely convenient.
 func (b *builder) markUnrecognizedIndexShape(file string, st stmt) {
 	pos := db.Pos{File: file, Line: st.line}
-	if tm := reIndexShapedTarget.FindStringSubmatch(st.text); tm != nil && !b.isKnownNonTable(normalizeName(tm[1])) {
-		t, created := b.getTable(normalizeName(tm[1]), pos)
+	var target tableLookup
+	tm := reIndexShapedTarget.FindStringSubmatch(st.text)
+	if tm != nil {
+		target = b.lookupTable(parseIdent(tm[1]))
+	}
+	if len(target.ambiguous) > 0 {
+		// The table it names may be any of several differing only in case
+		// (ADR 0095): every one of them is marked.
+		markAmbiguous(target.ambiguous, st.text, pos)
+		return
+	}
+	if tm != nil && !target.nonTable {
+		t, created := b.getTable(parseIdent(tm[1]), st.text, pos)
 		if created {
 			// F4 pattern (4R ledger obs #1282), same disposition as
 			// applyAlterTable/applyCreateIndex above (REL-002, 4R
@@ -2233,7 +2318,7 @@ func (b *builder) applyCreateIndex(file string, st stmt) {
 		b.markUnrecognizedIndexShape(file, st)
 		return
 	}
-	if b.isKnownNonTable(normalizeName(m[5])) {
+	if b.lookupTable(parseIdent(m[5])).nonTable {
 		// The index targets a relation this parse already read that is not a
 		// table — PostgreSQL indexes materialized views, and real corpora do
 		// (pagila's rental_category ON rental_by_category). The index is NOT
@@ -2243,19 +2328,22 @@ func (b *builder) applyCreateIndex(file string, st stmt) {
 		return
 	}
 	unique := m[1] != ""
-	name := normalizeName(m[4])
-	if name != "" && m[3] != "" && b.seenIndex[name] { // IF NOT EXISTS + already created
+	name := parseIdent(m[4])
+	if name.named() && m[3] != "" && b.seenIndex[b.indexKey(name)] { // IF NOT EXISTS + already created
 		return
 	}
-	if name != "" {
-		b.seenIndex[name] = true
+	if name.named() {
+		b.seenIndex[b.indexKey(name)] = true
 	}
-	t, created := b.getTable(normalizeName(m[5]), db.Pos{File: file, Line: st.line})
-	if created {
-		// F4 (4R ledger obs #1282): CREATE INDEX ... ON x is the FIRST time
-		// x was ever seen — no CREATE TABLE declared it. Same disposition as
-		// applyAlterTable's phantom-creation case above.
-		t.MarkUnproven(db.ReasonTableNeverDeclared, st.text, db.Pos{File: file, Line: st.line})
+	pos := db.Pos{File: file, Line: st.line}
+	// F4 (4R ledger obs #1282): when CREATE INDEX ... ON x is the FIRST time x
+	// was ever seen — no CREATE TABLE declared it — referencedTable creates it
+	// marked, the same disposition as applyAlterTable's phantom-creation case.
+	// A spelling that may name several tables marks every one of them and the
+	// index is attached to none (ADR 0095).
+	t, ok := b.referencedTable(parseIdent(m[5]), st.text, pos)
+	if !ok {
+		return
 	}
 	// method precedence: at most ONE of these three is ever non-empty for a
 	// given statement — T-SQL's CLUSTERED/NONCLUSTERED (m[2]), PostgreSQL's
@@ -2270,13 +2358,22 @@ func (b *builder) applyCreateIndex(file string, st stmt) {
 	if method == "" {
 		method = m[8]
 	}
+	cols := splitIdentList(m[7])
 	t.Indexes = append(t.Indexes, db.Index{
-		Pos:     db.Pos{File: file, Line: st.line},
-		Columns: splitIdents(m[7]),
+		Pos:     pos,
+		Columns: identsShown(cols),
 		Unique:  unique,
 		Method:  strings.ToLower(strings.TrimSpace(method)),
 	})
-	b.recordIndex(t, name, originIndex)
+	b.recordIndex(t, name, originIndex, st.text, pos)
+	b.attachIndexColumns(t, cols, st.text, pos)
+}
+
+// attachIndexColumns attaches the column list of the index just appended to
+// t.Indexes to t's declared columns (ADR 0095).
+func (b *builder) attachIndexColumns(t *db.Table, cols []ident, text string, pos db.Pos) {
+	i := len(t.Indexes) - 1
+	b.attachColumns(t, cols, text, pos, func(resolved []string) { t.Indexes[i].Columns = resolved })
 }
 
 // applyCreateColumnstoreIndex handles T-SQL's CREATE [CLUSTERED] COLUMNSTORE
@@ -2296,31 +2393,38 @@ func (b *builder) applyCreateColumnstoreIndex(file string, st stmt) {
 	if m == nil {
 		return
 	}
-	if b.isKnownNonTable(normalizeName(m[4])) {
+	if b.lookupTable(parseIdent(m[4])).nonTable {
 		return // same disposition as applyCreateIndex (ADR 0045)
 	}
-	name := normalizeName(m[3])
-	if m[2] != "" && b.seenIndex[name] { // IF NOT EXISTS + already created
+	name := parseIdent(m[3])
+	if m[2] != "" && b.seenIndex[b.indexKey(name)] { // IF NOT EXISTS + already created
 		return
 	}
-	b.seenIndex[name] = true
-	t, created := b.getTable(normalizeName(m[4]), db.Pos{File: file, Line: st.line})
-	if created {
-		t.MarkUnproven(db.ReasonTableNeverDeclared, st.text, db.Pos{File: file, Line: st.line})
+	b.seenIndex[b.indexKey(name)] = true
+	pos := db.Pos{File: file, Line: st.line}
+	t, ok := b.referencedTable(parseIdent(m[4]), st.text, pos)
+	if !ok {
+		return
 	}
-	t.Indexes = append(t.Indexes, db.Index{Pos: db.Pos{File: file, Line: st.line}, Method: "columnstore"})
-	b.recordIndex(t, name, originIndex)
+	t.Indexes = append(t.Indexes, db.Index{Pos: pos, Method: "columnstore"})
+	b.recordIndex(t, name, originIndex, st.text, pos)
 }
 
 // --- small parse helpers ---
 
-func parseForeignKey(c string, pos db.Pos) (db.ForeignKey, bool) {
-	cols := parenCols(c)
+// parseForeignKey reads a FOREIGN KEY constraint body. Besides the model's
+// foreign key, spelled as the source spells it, it returns the local column
+// list and the reference as written, for the caller to attach to the declared
+// objects (ADR 0095).
+func parseForeignKey(c string, pos db.Pos) (db.ForeignKey, []ident, *fkReference, bool) {
+	cols := parenIdents(c)
 	m := reReferences.FindStringSubmatch(c)
 	if m == nil || len(cols) == 0 {
-		return db.ForeignKey{}, false
+		return db.ForeignKey{}, nil, nil, false
 	}
-	return db.ForeignKey{Pos: pos, Columns: cols, RefTable: normalizeName(m[1]), RefColumns: splitIdents(m[2])}, true
+	ref := &fkReference{table: parseIdent(m[1]), cols: splitIdentList(m[2]), text: c, pos: pos}
+	fk := db.ForeignKey{Pos: pos, Columns: identsShown(cols), RefTable: ref.table.shown, RefColumns: identsShown(ref.cols)}
+	return fk, cols, ref, true
 }
 
 // reUsingMethod matches a "USING <method>" clause — used ONLY outside a
@@ -2362,8 +2466,9 @@ func indexMethodOutsideParens(s string) string {
 	return ""
 }
 
-// parenCols returns the identifiers inside the first (...) of s.
-func parenCols(s string) []string {
+// parenIdents returns the identifiers inside the first (...) of s, each in its
+// source spelling.
+func parenIdents(s string) []ident {
 	i := strings.IndexByte(s, '(')
 	if i < 0 {
 		return nil
@@ -2372,19 +2477,22 @@ func parenCols(s string) []string {
 	if !ok {
 		return nil
 	}
-	return splitIdents(inner)
+	return splitIdentList(inner)
 }
 
-func splitIdents(s string) []string {
-	var out []string
+// splitIdentList reads a comma-separated column list: each item is cut at its
+// first space (a trailing ASC/DESC) and kept in its source spelling; an item
+// that names nothing is skipped.
+func splitIdentList(s string) []ident {
+	var out []ident
 	for _, p := range strings.Split(s, ",") {
 		p = strings.TrimSpace(p)
 		// drop trailing ASC/DESC and quotes
 		if sp := strings.IndexByte(p, ' '); sp >= 0 {
 			p = p[:sp]
 		}
-		if p = normalizeName(p); p != "" {
-			out = append(out, p)
+		if id := parseIdent(p); id.named() {
+			out = append(out, id)
 		}
 	}
 	return out
@@ -2548,21 +2656,28 @@ func trimPrefixFold(s, prefix string) string {
 	return s
 }
 
-func hasColumn(t *db.Table, name string) bool {
-	for _, c := range t.Columns {
-		if c.Name == name {
-			return true
+// dropColumn removes the column a DROP COLUMN names, resolved under the
+// dialect's case rule (ADR 0095); a name the table does not hold removes
+// nothing, as before. A name that may be one of several columns differing
+// only in case removes none of them: the table is marked. What the drop does
+// to the indexes and keys holding the column is not handled here.
+func (b *builder) dropColumn(t *db.Table, name ident, act string, pos db.Pos) {
+	at, ambiguous := b.findColumn(t, name)
+	switch {
+	case ambiguous:
+		t.MarkUnproven(db.ReasonAmbiguousName, act, pos)
+		return
+	case at < 0:
+		return
+	}
+	// Every exact repeat of the declaration goes with it, as before.
+	n := b.namesOf(t)
+	gone := n.cols[at].shown
+	keptCols, keptNames := t.Columns[:0], n.cols[:0]
+	for i, c := range t.Columns {
+		if n.cols[i].shown != gone {
+			keptCols, keptNames = append(keptCols, c), append(keptNames, n.cols[i])
 		}
 	}
-	return false
-}
-
-func dropColumn(t *db.Table, name string) {
-	kept := t.Columns[:0]
-	for _, c := range t.Columns {
-		if c.Name != name {
-			kept = append(kept, c)
-		}
-	}
-	t.Columns = kept
+	t.Columns, n.cols = keptCols, keptNames
 }

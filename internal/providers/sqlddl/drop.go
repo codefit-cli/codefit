@@ -2,6 +2,7 @@ package sqlddl
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/codefit-cli/codefit/internal/core/db"
@@ -46,8 +47,26 @@ const (
 )
 
 type indexRecord struct {
-	name   string // "" when the source wrote none
+	name   ident // the zero ident when the source wrote none
 	origin indexOrigin
+}
+
+// fkRecord is the bookkeeping of one foreign key: its constraint name and,
+// when the reader saw it, the reference as the source spelled it, which is
+// mapped onto the declared table and columns once the replay is over (ADR
+// 0095, attachReferences) — a foreign key may reference a table created later.
+type fkRecord struct {
+	name ident
+	ref  *fkReference
+}
+
+// fkReference is a REFERENCES clause as written, with the text and position a
+// mark carries.
+type fkReference struct {
+	table ident
+	cols  []ident
+	text  string
+	pos   db.Pos
 }
 
 // tableNames is the name bookkeeping for one table. indexes and fks are
@@ -60,15 +79,22 @@ type indexRecord struct {
 // wrong object.
 type tableNames struct {
 	indexes []indexRecord
-	fks     []string
-	// pk is the declared name of the primary-key constraint; "" when the key
-	// was written without one (or there is none — len(t.PrimaryKey) tells).
-	pk string
+	fks     []fkRecord
+	// pk is the declared name of the primary-key constraint; unnamed when the
+	// key was written without one (or there is none — len(t.PrimaryKey) tells).
+	pk ident
 	// others are named constraints the model carries no object for: CHECK,
 	// EXCLUDE, a named NOT NULL or DEFAULT. Dropping one changes nothing the
 	// model holds, but it must RESOLVE, or a drop of a named CHECK would mark
 	// its table for nothing.
-	others []string
+	others []ident
+	// cols is parallel to db.Table.Columns: each column as its declaration
+	// spelled it, quoting included, so a later reference written in another
+	// case is resolved under the dialect's rule (ADR 0095).
+	cols []ident
+	// decl is the statement that put the table in the model, the text a mark
+	// on the table as a whole carries.
+	decl string
 	// nameless is set once the table was given a constraint written as
 	// `CONSTRAINT <kind> …` with no name between the two (MySQL and MariaDB
 	// allow the symbol to be omitted; see constraintName). The server named it,
@@ -100,29 +126,51 @@ func (b *builder) namesOf(t *db.Table) *tableNames {
 		n.fks = nil
 	}
 	for len(n.fks) < len(t.ForeignKeys) {
-		n.fks = append(n.fks, "")
+		n.fks = append(n.fks, fkRecord{})
+	}
+	if len(n.cols) > len(t.Columns) {
+		n.cols = nil
+	}
+	for len(n.cols) < len(t.Columns) {
+		// A column no recording site described is read as its shown name,
+		// unquoted — the spelling the model holds for it.
+		name := t.Columns[len(n.cols)].Name
+		n.cols = append(n.cols, ident{text: name, shown: name})
 	}
 	return n
 }
 
-// recordIndex names the index just appended to t.Indexes.
-func (b *builder) recordIndex(t *db.Table, name string, origin indexOrigin) {
+// recordIndex names the index just appended to t.Indexes. Where the dialect's
+// rule makes two index names one regardless of a setting (PostgreSQL, MySQL),
+// a name that is one already held on t spelled in another case is an index the
+// database would have refused: the model holds one index too many, so t is
+// marked (ADR 0095).
+func (b *builder) recordIndex(t *db.Table, name ident, origin indexOrigin, text string, pos db.Pos) {
 	n := b.namesOf(t)
+	if rule := b.dialect.IdentifierCase.Indexes; rule != CaseBySetting {
+		for _, r := range n.indexes[:len(n.indexes)-1] {
+			if rule.collides(name, r.name) && rule.key(name) == rule.key(r.name) {
+				t.MarkUnproven(db.ReasonAmbiguousName, text, pos)
+				break
+			}
+		}
+	}
 	n.indexes[len(n.indexes)-1] = indexRecord{name: name, origin: origin}
 }
 
-// recordFK names the foreign key just appended to t.ForeignKeys.
-func (b *builder) recordFK(t *db.Table, name string) {
+// recordFK names the foreign key just appended to t.ForeignKeys and keeps its
+// reference as written (nil when there is none to resolve).
+func (b *builder) recordFK(t *db.Table, name ident, ref *fkReference) {
 	n := b.namesOf(t)
-	n.fks[len(n.fks)-1] = name
+	n.fks[len(n.fks)-1] = fkRecord{name: name, ref: ref}
 }
 
-// recordPK names the primary key t was just given ("" for an unnamed one).
-func (b *builder) recordPK(t *db.Table, name string) { b.namesOf(t).pk = name }
+// recordPK names the primary key t was just given (unnamed for an unnamed one).
+func (b *builder) recordPK(t *db.Table, name ident) { b.namesOf(t).pk = name }
 
 // recordOther names a constraint the model carries no object for.
-func (b *builder) recordOther(t *db.Table, name string) {
-	if name == "" {
+func (b *builder) recordOther(t *db.Table, name ident) {
+	if !name.named() {
 		return
 	}
 	n := b.namesOf(t)
@@ -154,13 +202,13 @@ var constraintKindKeywords = map[string]bool{"PRIMARY": true, "UNIQUE": true, "F
 // unquoted kind keyword, so the item declares a constraint whose name the
 // server generated and codefit does not derive. name is then "", never the
 // keyword, so no later DROP can resolve against the keyword.
-func constraintName(item string) (name, body string, nameless bool) {
+func constraintName(item string) (name ident, body string, nameless bool) {
 	rest := strings.TrimSpace(strings.TrimSpace(item)[len("CONSTRAINT"):])
 	raw := rawTokenAt(rest, 0)
 	if constraintKindKeywords[strings.ToUpper(raw)] {
-		return "", stripConstraintName(item), true
+		return ident{}, stripConstraintName(item), true
 	}
-	return normalizeName(raw), stripConstraintName(item), false
+	return parseIdent(raw), stripConstraintName(item), false
 }
 
 // applyConstraintItem reduces a "CONSTRAINT <name> <body>" item of a CREATE
@@ -178,10 +226,10 @@ func (b *builder) applyConstraintItem(t *db.Table, item string, pos db.Pos) {
 		return
 	}
 	before := len(t.Indexes)
-	b.applyTableConstraint(t, body, "", pos)
+	b.applyTableConstraint(t, body, ident{}, pos)
 	n := b.namesOf(t)
 	for i := before; i < len(n.indexes); i++ {
-		n.indexes[i].name = ""
+		n.indexes[i].name = ident{}
 	}
 	n.nameless = true
 }
@@ -263,7 +311,7 @@ func afterLeadingKeyword(s string) string {
 // `FULLTEXT|SPATIAL [KEY|INDEX] <name> (…)` — or "" when the form writes none.
 // A word the grammar puts there instead of a name (USING, CLUSTERED, …) is not
 // a name.
-func shorthandIndexName(c string) string {
+func shorthandIndexName(c string) ident {
 	toks := topLevelTokens(c)
 	i := 0
 	for i < len(toks) && toks[i].word {
@@ -275,27 +323,28 @@ func shorthandIndexName(c string) string {
 		break
 	}
 	if i == 0 || i >= len(toks) || toks[i].text == "(" {
-		return ""
+		return ident{}
 	}
 	if toks[i].word && (reservedHeadContinuation[toks[i].text] || toks[i].text == "USING") {
-		return ""
+		return ident{}
 	}
-	return normalizeName(rawTokenAt(c, toks[i].off))
+	return parseIdent(rawTokenAt(c, toks[i].off))
 }
 
 // bodyIndexName is the name an index-shaped constraint body records: the
 // CONSTRAINT name, the shorthand's own index name, or — when the source writes
 // both and they differ, where MySQL's choice between them is not one codefit
 // models — no name at all, so a later DROP of either marks instead of guessing.
-func bodyIndexName(constraint, body string) string {
+// Two spellings the dialect makes one index name do not differ.
+func (b *builder) bodyIndexName(constraint ident, body string) ident {
 	short := shorthandIndexName(body)
 	switch {
-	case constraint == "":
+	case !constraint.named():
 		return short
-	case short == "" || short == constraint:
+	case !short.named() || b.dialect.IdentifierCase.Indexes.match(short, constraint) == sameName:
 		return constraint
 	}
-	return ""
+	return ident{}
 }
 
 // inlineConstraintNames reads the `CONSTRAINT <name> <kind>` clauses of a
@@ -303,8 +352,8 @@ func bodyIndexName(constraint, body string) string {
 // inside a string, a quoted identifier or a parenthesized expression is data).
 // Each name is attributed to the object the keyword after it declares.
 type inlineNames struct {
-	pk, unique, fk string
-	others         []string
+	pk, unique, fk ident
+	others         []ident
 }
 
 func inlineConstraintNames(mods string) inlineNames {
@@ -314,18 +363,18 @@ func inlineConstraintNames(mods string) inlineNames {
 		if !toks[i].word || toks[i].text != "CONSTRAINT" {
 			continue
 		}
-		name := normalizeName(rawTokenAt(mods, toks[i+1].off))
+		name := parseIdent(rawTokenAt(mods, toks[i+1].off))
 		switch toks[i+2].text {
 		case "PRIMARY":
-			if out.pk == "" {
+			if !out.pk.named() {
 				out.pk = name
 			}
 		case "UNIQUE":
-			if out.unique == "" {
+			if !out.unique.named() {
 				out.unique = name
 			}
 		case "REFERENCES", "FOREIGN":
-			if out.fk == "" {
+			if !out.fk.named() {
 				out.fk = name
 			}
 		default:
@@ -395,7 +444,7 @@ func isPeriodForSystemTime(part string) bool {
 // an index or a constraint (isIndexOrConstraintDrop). rest is the text after
 // DROP; act is the whole action, the text a mark carries.
 func (b *builder) applyAlterDrop(t *db.Table, rest, act string, pos db.Pos) partOutcome {
-	b.markRenamedAway(t.Name, act, pos)
+	b.markRenamedAway(b.identOf(t), act, pos)
 	kw := leadingKeyword(rest)
 	switch kw {
 	case "CONSTRAINT":
@@ -409,7 +458,7 @@ func (b *builder) applyAlterDrop(t *db.Table, rest, act string, pos db.Pos) part
 	case "CHECK":
 		// MySQL's DROP CHECK removes a CHECK constraint and refuses anything
 		// else. The model carries no CHECK, so nothing it holds can change.
-		b.removeOther(t, normalizeName(rawTokenAt(afterLeadingKeyword(rest), 0)))
+		b.removeOther(t, parseIdent(rawTokenAt(afterLeadingKeyword(rest), 0)))
 		return partDropResolved
 	}
 	// T-SQL bare `DROP [IF EXISTS] <name>`: a constraint (BareAlterDropIsConstraint).
@@ -440,71 +489,31 @@ type constraintRef struct {
 	index int
 }
 
-// constraintsNamed returns every recorded constraint of t named name. A
-// CREATE INDEX entry is a constraint only where the dialect makes a unique
-// index one (MySQL).
-func (b *builder) constraintsNamed(t *db.Table, n *tableNames, name string) []constraintRef {
-	if name == "" {
-		return nil
-	}
-	var out []constraintRef
-	if n.pk == name && len(t.PrimaryKey) > 0 {
-		out = append(out, constraintRef{kind: 'p'})
+// constraintsNamed returns the recorded constraints of t a DROP or a RENAME
+// CONSTRAINT of name can mean, under the dialect's case rule (ADR 0095): every
+// constraint the spelling names, or — when it names none and the rule leaves
+// case to a setting — every one it names only in another case. One resolves;
+// more is ambiguous. A CREATE INDEX entry is a constraint only where the
+// dialect makes a unique index one (MySQL), and an index-backed entry is
+// compared as the index name it is.
+func (b *builder) constraintsNamed(t *db.Table, n *tableNames, name ident) []constraintRef {
+	ic := b.dialect.IdentifierCase
+	var p picks[constraintRef]
+	if len(t.PrimaryKey) > 0 {
+		p.add(constraintRef{kind: 'p'}, ic.Constraints.match(name, n.pk))
 	}
 	for i, r := range n.indexes {
-		if r.name != name {
-			continue
-		}
 		if r.origin == originConstraint || (b.dialect.UniqueIndexIsConstraint && t.Indexes[i].Unique) {
-			out = append(out, constraintRef{kind: 'i', index: i})
+			p.add(constraintRef{kind: 'i', index: i}, ic.Indexes.match(name, r.name))
 		}
 	}
 	for i, fk := range n.fks {
-		if fk == name {
-			out = append(out, constraintRef{kind: 'f', index: i})
-		}
+		p.add(constraintRef{kind: 'f', index: i}, ic.Constraints.match(name, fk.name))
 	}
 	for i, o := range n.others {
-		if o == name {
-			out = append(out, constraintRef{kind: 'o', index: i})
-		}
+		p.add(constraintRef{kind: 'o', index: i}, ic.Constraints.match(name, o))
 	}
-	return out
-}
-
-// constraintsNamedIgnoringCase returns the recorded constraints of t whose name
-// matches name only when case is ignored — never one constraintsNamed returns.
-// Identifier case is not folded (normalizeName keeps it), so such a name may be
-// the very constraint the statement names: PostgreSQL folds an unquoted FK_T_P
-// to fk_t_p, and MySQL and SQL Server usually compare names without case. A
-// caller only ever marks on one of these, never removes (ADR 0094).
-func (b *builder) constraintsNamedIgnoringCase(t *db.Table, n *tableNames, name string) []constraintRef {
-	if name == "" {
-		return nil
-	}
-	caseOnly := func(recorded string) bool {
-		return recorded != "" && recorded != name && strings.EqualFold(recorded, name)
-	}
-	var out []constraintRef
-	if caseOnly(n.pk) && len(t.PrimaryKey) > 0 {
-		out = append(out, constraintRef{kind: 'p'})
-	}
-	for i, r := range n.indexes {
-		if caseOnly(r.name) && (r.origin == originConstraint || (b.dialect.UniqueIndexIsConstraint && t.Indexes[i].Unique)) {
-			out = append(out, constraintRef{kind: 'i', index: i})
-		}
-	}
-	for i, fk := range n.fks {
-		if caseOnly(fk) {
-			out = append(out, constraintRef{kind: 'f', index: i})
-		}
-	}
-	for i, o := range n.others {
-		if caseOnly(o) {
-			out = append(out, constraintRef{kind: 'o', index: i})
-		}
-	}
-	return out
+	return p.result()
 }
 
 // unnamedConstraintCouldBe reports whether t holds a constraint written WITHOUT
@@ -522,25 +531,25 @@ func (b *builder) constraintsNamedIgnoringCase(t *db.Table, n *tableNames, name 
 // A table holding a symbol-less constraint (tableNames.nameless) could carry
 // any name: what that constraint is cannot be told from the model, whose
 // reduction of it is not the constraint it is, so no inference applies.
-func (b *builder) unnamedConstraintCouldBe(t *db.Table, n *tableNames, name string) bool {
+func (b *builder) unnamedConstraintCouldBe(t *db.Table, n *tableNames, name ident) bool {
 	if n.nameless {
 		return true
 	}
 	for _, fk := range n.fks {
-		if fk == "" {
+		if !fk.name.named() {
 			return true
 		}
 	}
 	for _, r := range n.indexes {
-		if r.name != "" && r.name == name {
+		if b.dialect.IdentifierCase.Indexes.match(name, r.name) == sameName {
 			return false
 		}
 	}
-	if len(t.PrimaryKey) > 0 && n.pk == "" {
+	if len(t.PrimaryKey) > 0 && !n.pk.named() {
 		return true
 	}
 	for i, r := range n.indexes {
-		if r.name != "" || !t.Indexes[i].Unique {
+		if r.name.named() || !t.Indexes[i].Unique {
 			continue
 		}
 		if r.origin != originIndex || b.dialect.UniqueIndexIsConstraint {
@@ -559,7 +568,7 @@ func (b *builder) dropConstraint(t *db.Table, rest, act string, pos db.Pos) part
 		ifExists, rest = true, trimmed
 	}
 	raw := rawTokenAt(rest, 0)
-	name := normalizeName(raw)
+	name := parseIdent(raw)
 	cascade := containsWord(strings.ToUpper(rest[len(raw):]), "CASCADE")
 	n := b.namesOf(t)
 	refs := b.constraintsNamed(t, n, name)
@@ -571,10 +580,10 @@ func (b *builder) dropConstraint(t *db.Table, rest, act string, pos db.Pos) part
 			b.markReferencing(t, act, pos)
 		}
 		return partDropResolved
-	case len(refs) == 0 && ifExists && name != "" && !b.unnamedConstraintCouldBe(t, n, name) &&
-		len(b.constraintsNamedIgnoringCase(t, n, name)) == 0:
-		// Provably refers to nothing: no recorded constraint has the name, not
-		// even in another case, and nothing unnamed the model carries could
+	case len(refs) == 0 && ifExists && name.named() && !b.unnamedConstraintCouldBe(t, n, name):
+		// Provably refers to nothing: no recorded constraint has the name —
+		// not under the dialect's case rule, not as a setting-dependent
+		// case-only candidate — and nothing unnamed the model carries could
 		// have it.
 		return partDropResolved
 	}
@@ -589,32 +598,38 @@ func (b *builder) removeConstraint(t *db.Table, n *tableNames, ref constraintRef
 	switch ref.kind {
 	case 'p':
 		t.PrimaryKey = nil
-		n.pk = ""
+		n.pk = ident{}
 	case 'i':
 		b.removeIndexAt(t, n, ref.index)
 	case 'f':
 		t.ForeignKeys = append(append([]db.ForeignKey(nil), t.ForeignKeys[:ref.index]...), t.ForeignKeys[ref.index+1:]...)
-		n.fks = append(append([]string(nil), n.fks[:ref.index]...), n.fks[ref.index+1:]...)
+		n.fks = append(append([]fkRecord(nil), n.fks[:ref.index]...), n.fks[ref.index+1:]...)
 	case 'o':
-		n.others = append(append([]string(nil), n.others[:ref.index]...), n.others[ref.index+1:]...)
+		n.others = append(append([]ident(nil), n.others[:ref.index]...), n.others[ref.index+1:]...)
 	}
 }
 
-func (b *builder) removeOther(t *db.Table, name string) {
+// removeOther forgets the named CHECK (or other model-less constraint) a MySQL
+// DROP CHECK names, when the name picks exactly one.
+func (b *builder) removeOther(t *db.Table, name ident) {
 	n := b.namesOf(t)
+	var p picks[int]
 	for i, o := range n.others {
-		if o == name {
-			b.removeConstraint(t, n, constraintRef{kind: 'o', index: i})
-			return
-		}
+		p.add(i, b.dialect.IdentifierCase.Constraints.match(name, o))
+	}
+	if r := p.result(); len(r) == 1 {
+		b.removeConstraint(t, n, constraintRef{kind: 'o', index: r[0]})
 	}
 }
+
+// indexKey is the key of b.seenIndex for an index name.
+func (b *builder) indexKey(name ident) string { return b.dialect.IdentifierCase.Indexes.key(name) }
 
 func (b *builder) removeIndexAt(t *db.Table, n *tableNames, i int) {
-	if name := n.indexes[i].name; name != "" {
+	if name := n.indexes[i].name; name.named() {
 		// A CREATE INDEX IF NOT EXISTS of this name after the drop is a real
 		// re-creation, not the idempotent repeat seenIndex exists to skip.
-		delete(b.seenIndex, name)
+		delete(b.seenIndex, b.indexKey(name))
 	}
 	t.Indexes = append(append([]db.Index(nil), t.Indexes[:i]...), t.Indexes[i+1:]...)
 	n.indexes = append(append([]indexRecord(nil), n.indexes[:i]...), n.indexes[i+1:]...)
@@ -624,14 +639,24 @@ func (b *builder) removeIndexAt(t *db.Table, n *tableNames, i int) {
 // A CASCADE drop of a key removes those foreign keys in the database; the
 // reducer does not decide which key each one depends on, so it marks rather
 // than guesses (S5 point 3: "removed exactly, or the tables marked").
+//
+// Whether a foreign key references t is decided by the same lookup a reference
+// gets at the end of the replay (ADR 0095): one that may name t among others
+// references it as far as a mark is concerned.
 func (b *builder) markReferencing(t *db.Table, act string, pos db.Pos) {
-	for _, name := range b.order {
-		other := b.tables[name]
+	for _, key := range b.order {
+		other := b.tables[key]
 		if other == nil {
 			continue
 		}
-		for _, fk := range other.ForeignKeys {
-			if fk.RefTable == t.Name {
+		n := b.namesOf(other)
+		for i, fk := range other.ForeignKeys {
+			refers := fk.RefTable == t.Name
+			if ref := n.fks[i].ref; ref != nil {
+				l := b.lookupTable(ref.table)
+				refers = l.t == t || containsTable(l.ambiguous, t)
+			}
+			if refers {
 				other.MarkUnproven(db.ReasonUnresolvedDrop, act, pos)
 				break
 			}
@@ -667,17 +692,15 @@ func (b *builder) applyDropIndex(file string, st stmt) {
 	for _, p := range splitTopLevelParts(rest) {
 		item := strings.TrimSpace(p.text)
 		raw := rawTokenAt(item, 0)
-		tableName := ""
+		var table ident
 		if tail := strings.TrimSpace(item[len(raw):]); leadingKeyword(tail) == "ON" {
-			tableName = normalizeName(rawTokenAt(afterLeadingKeyword(tail), 0))
+			table = parseIdent(rawTokenAt(afterLeadingKeyword(tail), 0))
 		} else if b.dialect.IndexNamesArePerTable {
 			// T-SQL's backward-compatible `[owner.]table.index`: the segment
 			// before the index name is its TABLE, never its schema.
-			if q := qualifierOf(raw); q != "" {
-				tableName = q
-			}
+			table = parseIdent(qualifierOf(raw))
 		}
-		if !b.dropOneIndex(normalizeName(raw), tableName, cascade, st.text, pos) {
+		if !b.dropOneIndex(parseIdent(raw), table, cascade, st.text, pos) {
 			allResolved = false
 		}
 	}
@@ -686,14 +709,14 @@ func (b *builder) applyDropIndex(file string, st stmt) {
 	}
 }
 
-// qualifierOf returns the normalized segment just before the last dot of a
-// dotted identifier, or "" when there is none.
+// qualifierOf returns the spelling before the last dot of a dotted identifier
+// (whose own last segment is then the qualifier), or "" when there is none.
 func qualifierOf(raw string) string {
 	i := strings.LastIndexByte(raw, '.')
 	if i <= 0 {
 		return ""
 	}
-	return normalizeName(raw[:i])
+	return raw[:i]
 }
 
 type indexRef struct {
@@ -702,21 +725,28 @@ type indexRef struct {
 }
 
 // dropOneIndex resolves one index name and reports whether it was resolved.
-// tableName is the table the statement names, or "" when it names none (only
-// PostgreSQL's grammar allows that).
-func (b *builder) dropOneIndex(name, tableName string, cascade bool, text string, pos db.Pos) bool {
+// table is the table the statement names, or unnamed when it names none (only
+// PostgreSQL's grammar allows that). Both are resolved under the dialect's
+// case rule (ADR 0095).
+func (b *builder) dropOneIndex(name, table ident, cascade bool, text string, pos db.Pos) bool {
 	var scope []*db.Table
-	if tableName != "" {
-		b.markRenamedAway(tableName, text, pos)
-		t := b.tables[tableName]
-		if t == nil {
-			// The statement names a table the model does not hold, so no table
-			// of the model can hold this index under that name. Declared, never
-			// materialized: a DROP declares no table.
+	if table.named() {
+		b.markRenamedAway(table, text, pos)
+		l := b.lookupTable(table)
+		switch {
+		case len(l.ambiguous) > 0:
+			// The table it names cannot be told among tables differing only in
+			// case: every one of them may lose the index.
+			markAmbiguous(l.ambiguous, text, pos)
+			return false
+		case l.t == nil:
+			// The statement names a table the model does not hold, so no
+			// table of the model can hold this index under that name.
+			// Declared, never materialized: a DROP declares no table.
 			b.unreduced = append(b.unreduced, db.Unreduced{Text: text, Pos: pos})
 			return false
 		}
-		scope = []*db.Table{t}
+		scope = []*db.Table{l.t}
 	} else {
 		for _, tn := range b.order {
 			if t := b.tables[tn]; t != nil {
@@ -724,14 +754,15 @@ func (b *builder) dropOneIndex(name, tableName string, cascade bool, text string
 			}
 		}
 	}
-	var hits []indexRef
+	var p picks[indexRef]
 	for _, t := range scope {
 		for i, r := range b.namesOf(t).indexes {
-			if name != "" && r.name == name && b.droppableAsIndex(r) {
-				hits = append(hits, indexRef{t, i})
+			if b.droppableAsIndex(r) {
+				p.add(indexRef{t, i}, b.dialect.IdentifierCase.Indexes.match(name, r.name))
 			}
 		}
 	}
+	hits := p.result()
 	if len(hits) == 1 {
 		h := hits[0]
 		unique := h.t.Indexes[h.i].Unique
@@ -743,24 +774,14 @@ func (b *builder) dropOneIndex(name, tableName string, cascade bool, text string
 	}
 	var marked []*db.Table
 	switch {
-	case len(hits) == 0 && tableName == "" && len(b.tablesHoldingIndexNamedIgnoringCase(scope, name)) > 0:
-		// No exact name, but an index recorded in another case may be the one
-		// meant (identifier case is not folded): its tables are marked, along
-		// with every table holding an index without a recorded name. Never
-		// removed on a case-insensitive match.
-		marked = b.tablesHoldingIndexNamedIgnoringCase(scope, name)
-		for _, t := range scope {
-			if b.holdsUnnamedDroppableIndex(t) && !containsTable(marked, t) {
-				marked = append(marked, t)
-			}
-		}
 	case len(hits) > 1:
-		// Two tables hold an index of this name (schema qualifiers collapse
-		// in the model): which one is meant cannot be told.
+		// Two indexes the name can mean — two tables holding it (schema
+		// qualifiers collapse in the model), or two the dialect's case rule
+		// cannot tell apart: which one is meant cannot be told.
 		for _, h := range hits {
 			marked = append(marked, h.t)
 		}
-	case tableName != "":
+	case table.named():
 		marked = scope
 	default:
 		// No table named and no recorded name: it can only be an index the
@@ -783,22 +804,6 @@ func (b *builder) dropOneIndex(name, tableName string, cascade bool, text string
 		}
 	}
 	return false
-}
-
-// tablesHoldingIndexNamedIgnoringCase returns, in order, the tables of scope
-// holding a droppable index whose recorded name matches name only when case is
-// ignored.
-func (b *builder) tablesHoldingIndexNamedIgnoringCase(scope []*db.Table, name string) []*db.Table {
-	var out []*db.Table
-	for _, t := range scope {
-		for _, r := range b.namesOf(t).indexes {
-			if name != "" && r.name != "" && r.name != name && strings.EqualFold(r.name, name) && b.droppableAsIndex(r) {
-				out = append(out, t)
-				break
-			}
-		}
-	}
-	return out
 }
 
 func containsTable(ts []*db.Table, t *db.Table) bool {
@@ -828,7 +833,7 @@ func (b *builder) holdsUnnamedDroppableIndex(t *db.Table) bool {
 		return true
 	}
 	for _, r := range n.indexes {
-		if r.name == "" && b.droppableAsIndex(r) {
+		if !r.name.named() && b.droppableAsIndex(r) {
 			return true
 		}
 	}
@@ -858,39 +863,35 @@ var reStringLiteral = regexp.MustCompile(`N?'((?:[^']|'')*)'`)
 // ALTER INDEX … RENAME TO. The index of a PRIMARY KEY or UNIQUE constraint is
 // renamed with its constraint, so the primary key's name is a candidate too.
 // A name that is not recorded changes nothing: an index codefit holds without
-// a name stays without one. Ambiguity forgets the candidates' names.
+// a name stays without one. The old name is resolved under the dialect's case
+// rule (ADR 0095); ambiguity forgets the candidates' names.
 func (b *builder) applyAlterIndexRename(st stmt) {
 	m := reAlterIndexRename.FindStringSubmatch(st.text)
-	from, to := normalizeName(m[1]), normalizeName(m[2])
+	from, to := parseIdent(m[1]), parseIdent(m[2])
+	rule := b.dialect.IdentifierCase.Indexes
 	type hit struct {
 		t  *db.Table
 		i  int // -1 for the primary key
 		nm *tableNames
 	}
-	var hits []hit
-	caseOnly := false
+	var p picks[hit]
 	for _, tn := range b.order {
 		t := b.tables[tn]
 		if t == nil {
 			continue
 		}
 		n := b.namesOf(t)
-		if n.pk != "" && strings.EqualFold(n.pk, from) && len(t.PrimaryKey) > 0 {
-			hits = append(hits, hit{t, -1, n})
-			caseOnly = caseOnly || n.pk != from
+		if len(t.PrimaryKey) > 0 {
+			p.add(hit{t, -1, n}, rule.match(from, n.pk))
 		}
 		for i, r := range n.indexes {
-			if r.name != "" && strings.EqualFold(r.name, from) {
-				hits = append(hits, hit{t, i, n})
-				caseOnly = caseOnly || r.name != from
-			}
+			p.add(hit{t, i, n}, rule.match(from, r.name))
 		}
 	}
-	// A name recorded only in another case may be the one renamed (identifier
-	// case is not folded), so such a candidate makes the rename ambiguous.
+	hits := p.result()
 	newName := to
-	if len(hits) > 1 || caseOnly {
-		newName = ""
+	if len(hits) > 1 {
+		newName = ident{}
 	}
 	for _, h := range hits {
 		if h.i < 0 {
@@ -911,7 +912,8 @@ func (b *builder) applyAlterIndexRename(st stmt) {
 //
 // A CONSTRAINT/INDEX/KEY rename whose shape it cannot read forgets the
 // table's names, and an ambiguous one forgets the candidates': a forgotten name
-// makes a later DROP of it mark the table, never remove the wrong object.
+// makes a later DROP of it mark the table, never remove the wrong object. The
+// old name is resolved under the dialect's case rule (ADR 0095).
 func (b *builder) applyAlterRename(t *db.Table, act string) {
 	toks := identTokens(act)
 	if len(toks) < 2 {
@@ -925,32 +927,19 @@ func (b *builder) applyAlterRename(t *db.Table, act string) {
 			b.forgetTableNames(n)
 			return
 		}
-		from, to := normalizeName(toks[2]), normalizeName(toks[4])
+		from, to := parseIdent(toks[2]), parseIdent(toks[4])
 		var refs []constraintRef
 		if kw == "CONSTRAINT" {
 			refs = b.constraintsNamed(t, n, from)
 		} else {
+			var p picks[constraintRef]
 			for i, r := range n.indexes {
-				if r.name == from {
-					refs = append(refs, constraintRef{kind: 'i', index: i})
-				}
+				p.add(constraintRef{kind: 'i', index: i}, b.dialect.IdentifierCase.Indexes.match(from, r.name))
 			}
-		}
-		// A name recorded only in another case may be the one renamed: it
-		// joins the candidates and makes the rename ambiguous.
-		if kw == "CONSTRAINT" {
-			if fold := b.constraintsNamedIgnoringCase(t, n, from); len(fold) > 0 {
-				refs, to = append(refs, fold...), ""
-			}
-		} else {
-			for i, r := range n.indexes {
-				if r.name != "" && r.name != from && strings.EqualFold(r.name, from) {
-					refs, to = append(refs, constraintRef{kind: 'i', index: i}), ""
-				}
-			}
+			refs = p.result()
 		}
 		if len(refs) > 1 {
-			to = ""
+			to = ident{}
 		}
 		for _, r := range refs {
 			switch r.kind {
@@ -959,60 +948,106 @@ func (b *builder) applyAlterRename(t *db.Table, act string) {
 			case 'i':
 				n.indexes[r.index].name = to
 			case 'f':
-				n.fks[r.index] = to
+				n.fks[r.index].name = to
 			case 'o':
 				n.others[r.index] = to
 			}
 		}
 	case "TO", "AS":
 		if len(toks) == 3 {
-			b.recordTableRename(t.Name, normalizeName(toks[2]))
+			b.recordTableRename(b.renameSourcesOfTable(t), parseIdent(toks[2]))
 		}
 	case "COLUMN":
 	default:
 		if len(toks) == 2 {
-			b.recordTableRename(t.Name, normalizeName(toks[1])) // MySQL `RENAME new_name`
+			b.recordTableRename(b.renameSourcesOfTable(t), parseIdent(toks[1])) // MySQL `RENAME new_name`
 		}
 	}
 }
 
-// forgetTableNames forgets every name recorded for one table.
+// forgetTableNames forgets every name recorded for one table. A foreign key's
+// reference is not a name it was given, so it is kept.
 func (b *builder) forgetTableNames(n *tableNames) {
 	for i := range n.indexes {
-		n.indexes[i].name = ""
+		n.indexes[i].name = ident{}
 	}
 	for i := range n.fks {
-		n.fks[i] = ""
+		n.fks[i].name = ident{}
 	}
-	n.pk = ""
+	n.pk = ident{}
 	n.others = nil
 }
 
-// recordTableRename remembers that the table the model holds as from is called
-// to in the database from now on. The model keeps it under its old name, as it
-// always has; this map exists only so that a later DROP that names the new
-// name marks the object it really affects (markRenamedAway) instead of leaving
-// it proven and stale.
-func (b *builder) recordTableRename(from, to string) {
-	if from == "" || to == "" {
+// renameSources returns the tables a rename's old name means: the table the
+// model holds under it (or every table it may name, when it cannot tell) and
+// the tables an earlier rename gave that name.
+func (b *builder) renameSources(from ident) []*db.Table {
+	l := b.lookupTable(from)
+	var out []*db.Table
+	if l.t != nil {
+		out = append(out, l.t)
+	}
+	out = append(out, l.ambiguous...)
+	return append(out, b.renamedUnder(from)...)
+}
+
+// renameSourcesOfTable is renameSources for a table the statement already
+// resolved: the table itself and the tables an earlier rename gave its name.
+func (b *builder) renameSourcesOfTable(t *db.Table) []*db.Table {
+	return append([]*db.Table{t}, b.renamed[b.keyOf(t)]...)
+}
+
+// recordTableRename remembers that the tables the model holds under an older
+// name are called to in the database from now on. The model keeps them under
+// their old name, as it always has; this map exists only so that a later DROP
+// that names the new name marks the object it really affects
+// (markRenamedAway) instead of leaving it proven and stale.
+func (b *builder) recordTableRename(targets []*db.Table, to ident) {
+	if !to.named() || len(targets) == 0 {
 		return
 	}
-	var targets []*db.Table
-	if t := b.tables[from]; t != nil {
-		targets = append(targets, t)
+	key := b.tableKey(to)
+	b.renamed[key] = append(b.renamed[key], targets...)
+}
+
+// renamedUnder returns the tables a rename gave a name the spelling names,
+// under the dialect's case rule: those of the same name, or — with none, where
+// case depends on a setting — those of every name it names only in another
+// case (they can only be marked, never resolved, so the union is the cautious
+// reading).
+func (b *builder) renamedUnder(id ident) []*db.Table {
+	if !id.named() {
+		return nil
 	}
-	targets = append(targets, b.renamed[from]...)
-	if len(targets) > 0 {
-		b.renamed[to] = append(b.renamed[to], targets...)
+	rule := b.dialect.IdentifierCase.Tables
+	if ts := b.renamed[rule.key(id)]; len(ts) > 0 {
+		return ts
 	}
+	if rule != CaseBySetting {
+		return nil
+	}
+	var keys []string
+	for k := range b.renamed {
+		if asciiEqualFold(k, id.text) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var out []*db.Table
+	for _, k := range keys {
+		out = append(out, b.renamed[k]...)
+	}
+	return out
 }
 
 // markRenamedAway marks every table the model holds under an older name that a
-// rename gave the name tableName. A DROP naming the new name is about one of
-// them; the reducer does not move objects between table names, so it marks.
-func (b *builder) markRenamedAway(tableName, text string, pos db.Pos) {
-	for _, t := range b.renamed[tableName] {
-		if b.tables[tableName] == t {
+// rename gave the name the statement uses. A DROP naming the new name is about
+// one of them; the reducer does not move objects between table names, so it
+// marks.
+func (b *builder) markRenamedAway(table ident, text string, pos db.Pos) {
+	direct := b.lookupTable(table).t
+	for _, t := range b.renamedUnder(table) {
+		if t == direct {
 			continue
 		}
 		t.MarkUnproven(db.ReasonUnresolvedDrop, text, pos)
@@ -1025,7 +1060,7 @@ func (b *builder) applyRenameTable(st stmt) {
 	for _, p := range splitTopLevelParts(m[1]) {
 		toks := identTokens(strings.TrimRight(strings.TrimSpace(p.text), ";"))
 		if len(toks) == 3 && strings.EqualFold(toks[1], "TO") {
-			b.recordTableRename(normalizeName(toks[0]), normalizeName(toks[2]))
+			b.recordTableRename(b.renameSources(parseIdent(toks[0])), parseIdent(toks[2]))
 		}
 	}
 }
@@ -1044,8 +1079,6 @@ func (b *builder) applySpRename(st stmt) {
 	if len(args) >= 3 && !strings.EqualFold(strings.TrimSpace(args[2][1]), "OBJECT") {
 		return
 	}
-	from := normalizeName(strings.ReplaceAll(args[0][1], "''", "'"))
-	if b.tables[from] != nil || len(b.renamed[from]) > 0 {
-		b.recordTableRename(from, normalizeName(strings.ReplaceAll(args[1][1], "''", "'")))
-	}
+	from := parseIdent(strings.ReplaceAll(args[0][1], "''", "'"))
+	b.recordTableRename(b.renameSources(from), parseIdent(strings.ReplaceAll(args[1][1], "''", "'")))
 }

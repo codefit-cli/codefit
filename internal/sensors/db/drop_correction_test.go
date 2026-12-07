@@ -38,12 +38,12 @@ func TestDrop_TSQLDropPeriodForSystemTimeIsNotAConstraintDrop(t *testing.T) {
 	}
 }
 
-// Identifier case is not folded yet (a later task), so a dropped name that
-// matches a recorded one only IGNORING case may be naming it — PostgreSQL
-// folds an unquoted FK_T_P to fk_t_p. In the safe direction only: such a drop
-// marks the table it could affect; it never removes, and it is never counted
-// as a drop that provably names nothing.
-func TestDrop_ACaseOnlyMatchMarksAndNeverRemoves(t *testing.T) {
+// A dropped name spelled in another case than its declaration: PostgreSQL
+// folds an unquoted FK_T_P to fk_t_p, so the two spellings are one name and the
+// drop removes what it names (ADR 0095 — before it, every case-only match
+// marked and removed nothing). A quoted "FK_T_P" keeps its case and is another
+// name: the drop names nothing, exactly as the database reads it.
+func TestDrop_ACaseDifferentSpellingResolvesUnderTheDialectRule(t *testing.T) {
 	t.Run("DROP CONSTRAINT IF EXISTS", func(t *testing.T) {
 		r := pgDropAudit(t, map[string]string{
 			"V1__init.sql": `CREATE TABLE p (id INT CONSTRAINT p_pk PRIMARY KEY);
@@ -53,14 +53,12 @@ CREATE INDEX t_pid ON t (pid);
 			"V2__drop.sql": "ALTER TABLE t DROP CONSTRAINT IF EXISTS fk_t_p;\n",
 		})
 		tb := modelTable(t, r, "t")
-		if !tb.MayHoldDroppedStructure() {
-			t.Fatalf("t proven=%v note=%q: a drop that may name FK_T_P counted as naming nothing", tb.StructureProven(), tb.Note)
+		if !tb.StructureProven() || len(tb.ForeignKeys) != 0 {
+			t.Fatalf("t proven=%v note=%q fks=%+v: fk_t_p names FK_T_P in PostgreSQL, want it removed and t proven",
+				tb.StructureProven(), tb.Note, tb.ForeignKeys)
 		}
-		if len(tb.ForeignKeys) != 1 {
-			t.Fatalf("t foreign keys = %+v: a case-only match must never remove", tb.ForeignKeys)
-		}
-		if !strings.Contains(r.Note, unresolvedDropReason) || !strings.Contains(r.Note, ": t.") {
-			t.Fatalf("the note does not name t and the reason: %q", r.Note)
+		if strings.Contains(r.Note, unresolvedDropReason) {
+			t.Fatalf("the note blames an unresolved drop: %q", r.Note)
 		}
 	})
 	t.Run("DROP INDEX naming no table", func(t *testing.T) {
@@ -72,11 +70,26 @@ CREATE INDEX a_x_again ON a (x);
 			"V2__drop.sql": "DROP INDEX ix_a;\n",
 		})
 		tb := modelTable(t, r, "a")
-		if !tb.MayHoldDroppedStructure() || len(tb.Indexes) != 2 {
-			t.Fatalf("a marked=%v indexes=%v: want marked with both indexes kept", tb.MayHoldDroppedStructure(), indexColumnSets(tb))
+		if !tb.StructureProven() || len(tb.Indexes) != 1 {
+			t.Fatalf("a proven=%v indexes=%v: ix_a names IX_A in PostgreSQL, want one index left and a proven",
+				tb.StructureProven(), indexColumnSets(tb))
 		}
 		if got := surfaceOfCategory(r, surface.CategoryDBDupIndex); len(got) != 0 {
-			t.Fatalf("db-duplicate-index items = %d over a table that may have lost one of the two, want 0", len(got))
+			t.Fatalf("db-duplicate-index items = %d after one of the two was dropped, want 0", len(got))
+		}
+	})
+	t.Run("a quoted declaration keeps its case", func(t *testing.T) {
+		r := pgDropAudit(t, map[string]string{
+			"V1__init.sql": `CREATE TABLE p (id INT CONSTRAINT p_pk PRIMARY KEY);
+CREATE TABLE t (id INT CONSTRAINT t_pk PRIMARY KEY, pid INT, CONSTRAINT "FK_T_P" FOREIGN KEY (pid) REFERENCES p (id));
+CREATE INDEX t_pid ON t (pid);
+`,
+			"V2__drop.sql": "ALTER TABLE t DROP CONSTRAINT IF EXISTS fk_t_p;\n",
+		})
+		tb := modelTable(t, r, "t")
+		if !tb.StructureProven() || len(tb.ForeignKeys) != 1 {
+			t.Fatalf("t proven=%v note=%q fks=%+v: \"FK_T_P\" is not fk_t_p, want the key kept and t proven",
+				tb.StructureProven(), tb.Note, tb.ForeignKeys)
 		}
 	})
 	t.Run("a name that matches nothing even ignoring case", func(t *testing.T) {

@@ -416,6 +416,18 @@ const (
 	// PRESENT (a duplicate index, a foreign key's type) must abstain on it too,
 	// not only the absence-based ones — see MayHoldDroppedStructure.
 	ReasonUnresolvedDrop Reason = "a DROP of an index or a constraint on this table names an object codefit could not resolve, so the model may still hold an index, key or foreign key the database no longer has"
+	// ReasonAmbiguousName: a statement or a reference on this table names a
+	// table, column, index or constraint that codefit could not attach to
+	// exactly one object under the configured dialect's letter-case rules
+	// (ADR 0095) — a spelling that matches two or more objects differing only
+	// in case where the dialect leaves case to a server setting, two objects
+	// the database would have refused as one name, or two distinct objects the
+	// model shows under one name (PostgreSQL's unquoted Users next to a quoted
+	// "Users"). Like ReasonUnresolvedDrop its risk points both ways: the model
+	// may hold an index, a key or a foreign key that belongs to another table,
+	// or miss one of its own, so the rules that read those objects as present
+	// abstain too — see MayHoldDroppedStructure.
+	ReasonAmbiguousName Reason = "codefit could not tell which table, column, index or constraint a name on this table refers to: it matches two or more objects that differ only in letter case, or two objects share one displayed name, so the model may hold an index, key or foreign key that belongs elsewhere or miss one of its own"
 )
 
 // MarkUnproven records that a statement affecting t could not be reduced. It
@@ -465,8 +477,22 @@ func (t Table) StructureProven() bool { return t.Complete }
 // It reads Note, the deduplicated list of closed reasons MarkUnproven keeps,
 // so it survives any copy or serialization of the table; no other Reason
 // contains this one's text (locked by TestReasons_NoneContainsAnother).
+//
+// ADR 0095 extends it, rather than adding a parallel predicate, to the one
+// other reason whose risk is the same: ReasonAmbiguousName, where a name could
+// not be attached to exactly one object, so the model may hold an index, a key
+// or a foreign key that belongs to another table. Every rule that consults it
+// abstains on both, and no rule's logic changes.
 func (t Table) MayHoldDroppedStructure() bool {
-	return strings.Contains(t.Note, string(ReasonUnresolvedDrop))
+	return NoteMayHoldStaleStructure(t.Note)
+}
+
+// NoteMayHoldStaleStructure reports whether a table Note carries one of the
+// two reasons MayHoldDroppedStructure answers for. It is the same question
+// asked of the Note alone, for a consumer that groups tables by their Note
+// (the sensor's per-scan inventory) and must word what abstained on them.
+func NoteMayHoldStaleStructure(note string) bool {
+	return strings.Contains(note, string(ReasonUnresolvedDrop)) || strings.Contains(note, string(ReasonAmbiguousName))
 }
 
 // Column is one field of a table. Type is the neutral classification; RawType is

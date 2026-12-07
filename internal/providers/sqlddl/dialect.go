@@ -156,6 +156,44 @@ type Dialect struct {
 	// PostgreSQL index names are schema-scoped relations: `DROP INDEX s.ix`
 	// is SCHEMA-qualified and names no table.
 	IndexNamesArePerTable bool
+
+	// IdentifierCase is how two spellings of one kind of name are compared
+	// (ADR 0095): which object a reference written in another letter case is
+	// attached to, per kind of name. It is a fact about the dialect, consulted
+	// by every site of the reader that compares a name (identcase.go); a
+	// project that spells every name one way is reduced identically whatever
+	// it says.
+	IdentifierCase IdentifierCase
+}
+
+// CaseRule is how a dialect compares two spellings of one kind of name.
+type CaseRule int
+
+const (
+	// CaseFoldsUnquoted is PostgreSQL's fixed rule: an unquoted name is folded
+	// to lower case and a quoted one is kept exactly, so Users, users, USERS
+	// and "users" are one name and "Users" is another. Only ASCII letters are
+	// folded (PostgreSQL's own behaviour in a multi-byte encoding); any other
+	// letter is compared exactly.
+	CaseFoldsUnquoted CaseRule = iota
+	// CaseInsensitive: letter case never matters and the quote characters only
+	// delimit (MySQL column and index names, on every platform). ASCII letters
+	// only, as above.
+	CaseInsensitive
+	// CaseBySetting: whether case matters depends on a server setting or a
+	// collation codefit does not read (MySQL table and constraint names, every
+	// T-SQL name). An exact spelling wins; with none, a spelling that differs
+	// only in case resolves when it points to exactly one object, and marks
+	// every object it could mean when it points to more.
+	CaseBySetting
+)
+
+// IdentifierCase is the CaseRule of each kind of name a reference can carry.
+type IdentifierCase struct {
+	Tables      CaseRule
+	Columns     CaseRule
+	Indexes     CaseRule
+	Constraints CaseRule
 }
 
 // LineComment is one line-comment prefix a dialect recognizes.
@@ -212,6 +250,14 @@ func Postgres() Dialect {
 		BareAlterDropIsConstraint: false,
 		UniqueIndexIsConstraint:   false,
 		IndexNamesArePerTable:     false,
+
+		// One fixed rule for every kind of name (PostgreSQL "Identifiers and
+		// Key Words": unquoted names are folded to lower case, quoted names
+		// are case-sensitive).
+		IdentifierCase: IdentifierCase{
+			Tables: CaseFoldsUnquoted, Columns: CaseFoldsUnquoted,
+			Indexes: CaseFoldsUnquoted, Constraints: CaseFoldsUnquoted,
+		},
 	}
 }
 
@@ -246,6 +292,15 @@ func MySQL() Dialect {
 		BareAlterDropIsConstraint: false,
 		UniqueIndexIsConstraint:   true,
 		IndexNamesArePerTable:     true,
+
+		// MySQL "Identifier Case Sensitivity": column and index names are not
+		// case-sensitive on any platform; table names depend on
+		// lower_case_table_names and the file system, and constraint names are
+		// not clearly documented — both are treated as setting-dependent.
+		IdentifierCase: IdentifierCase{
+			Tables: CaseBySetting, Columns: CaseInsensitive,
+			Indexes: CaseInsensitive, Constraints: CaseBySetting,
+		},
 	}
 }
 
@@ -280,5 +335,12 @@ func SQLServer() Dialect {
 		BareAlterDropIsConstraint: true,
 		UniqueIndexIsConstraint:   false,
 		IndexNamesArePerTable:     true,
+
+		// SQL Server compares every identifier under the database's collation,
+		// which codefit does not read: brackets and quotes only delimit.
+		IdentifierCase: IdentifierCase{
+			Tables: CaseBySetting, Columns: CaseBySetting,
+			Indexes: CaseBySetting, Constraints: CaseBySetting,
+		},
 	}
 }

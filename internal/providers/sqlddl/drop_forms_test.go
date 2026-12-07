@@ -182,15 +182,16 @@ func dropForms() []dropForm {
 			// Schema qualifiers collapse in the model: which index is meant
 			// cannot be told, so neither is removed and both tables are marked.
 			map[string]string{"a": "cols=id,x pk=id idx=x fk= drop", "b": "cols=id,x pk=id idx=x fk= drop"}},
-		{"pg DROP INDEX of a name recorded only in another case", pg, pgBase + "CREATE INDEX A_X_IX ON a (x);\nDROP INDEX a_x_ix;\n", verdictMarks,
-			// A case-only match may be the same index (an unquoted name is
-			// folded): never removed, never declared as naming nothing.
-			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|x|y fk=p_id>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+		{"pg DROP INDEX of a name recorded only in another case", pg, pgBase + "CREATE INDEX A_X_IX ON a (x);\nDROP INDEX a_x_ix;\n", verdictRemoves,
+			// PostgreSQL folds both unquoted spellings to a_x_ix: they are one
+			// name, so the drop removes the index (ADR 0095; before it, every
+			// case-only match marked).
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven", "p": "cols=id pk=id idx= fk= proven"}},
 		{"pg ALTER INDEX RENAME of a name recorded only in another case, then DROP INDEX new name", pg,
-			pgBase + "CREATE INDEX A_X_IX ON a (x);\nALTER INDEX a_x_ix RENAME TO a_x_ix2;\nDROP INDEX a_x_ix2;\n", verdictMarks,
-			// The rename may have renamed A_X_IX, so its name is forgotten and
-			// the later drop marks the table holding it.
-			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|x|y fk=p_id>p.id drop"}},
+			pgBase + "CREATE INDEX A_X_IX ON a (x);\nALTER INDEX a_x_ix RENAME TO a_x_ix2;\nDROP INDEX a_x_ix2;\n", verdictRemoves,
+			// The unquoted spellings are one name in PostgreSQL, so the rename
+			// renames A_X_IX and the later drop removes it (ADR 0095).
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven"}},
 		{"pg DROP INDEX of a UNIQUE constraint's name", pg, pgBase + "DROP INDEX a_x_uq;\n", verdictDeclared,
 			// PostgreSQL refuses to drop a constraint's index with DROP INDEX;
 			// the name is not an index name codefit recorded.
@@ -227,12 +228,15 @@ func dropForms() []dropForm {
 			map[string]string{"c": "cols=id,p_id pk=id idx= fk=p_id>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
 		{"pg DROP CONSTRAINT IF EXISTS of a name recorded only in another case", pg,
 			"CREATE TABLE p (id INT CONSTRAINT p_pk PRIMARY KEY);\nCREATE TABLE c (id INT CONSTRAINT c_pk PRIMARY KEY, p_id INT, CONSTRAINT FK_C_P FOREIGN KEY (p_id) REFERENCES p (id));\n" +
-				"ALTER TABLE c DROP CONSTRAINT IF EXISTS fk_c_p;\n", verdictMarks,
-			map[string]string{"c": "cols=id,p_id pk=id idx= fk=p_id>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+				"ALTER TABLE c DROP CONSTRAINT IF EXISTS fk_c_p;\n", verdictRemoves,
+			// One name once PostgreSQL folds the unquoted spellings (ADR 0095).
+			map[string]string{"c": "cols=id,p_id pk=id idx= fk= proven", "p": "cols=id pk=id idx= fk= proven"}},
 		{"pg RENAME CONSTRAINT of a name recorded only in another case, then DROP CONSTRAINT new name", pg,
 			"CREATE TABLE p (id INT CONSTRAINT p_pk PRIMARY KEY);\nCREATE TABLE c (id INT CONSTRAINT c_pk PRIMARY KEY, p_id INT, CONSTRAINT FK_C_P FOREIGN KEY (p_id) REFERENCES p (id));\n" +
-				"ALTER TABLE c RENAME CONSTRAINT fk_c_p TO fk_c_p2;\nALTER TABLE c DROP CONSTRAINT IF EXISTS fk_c_p2;\n", verdictMarks,
-			map[string]string{"c": "cols=id,p_id pk=id idx= fk=p_id>p.id drop"}},
+				"ALTER TABLE c RENAME CONSTRAINT fk_c_p TO fk_c_p2;\nALTER TABLE c DROP CONSTRAINT IF EXISTS fk_c_p2;\n", verdictRemoves,
+			// One name once PostgreSQL folds the unquoted spellings, so the
+			// rename renames FK_C_P and the drop removes it (ADR 0095).
+			map[string]string{"c": "cols=id,p_id pk=id idx= fk= proven"}},
 		{"pg DROP CONSTRAINT IF EXISTS of a CREATE UNIQUE INDEX name, then DROP INDEX IF EXISTS", pg,
 			"CREATE TABLE u (id INT, code TEXT, PRIMARY KEY (id));\nCREATE UNIQUE INDEX u_code_uq ON u (code);\n" +
 				"ALTER TABLE u DROP CONSTRAINT IF EXISTS u_code_uq;\n", verdictNoEffect,
@@ -323,8 +327,12 @@ func dropForms() []dropForm {
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=y fk=p_id>p.id proven"}},
 		{"mysql ALTER TABLE DROP CONSTRAINT foreign key", my, myBase + "ALTER TABLE a DROP CONSTRAINT a_p_fk;\n", verdictRemoves,
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk= proven"}},
-		{"mysql ALTER TABLE DROP CONSTRAINT of a name recorded only in another case", my, myBase + "ALTER TABLE a DROP CONSTRAINT A_P_FK;\n", verdictMarks,
-			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
+		{"mysql ALTER TABLE DROP CONSTRAINT of a name recorded only in another case", my, myBase + "ALTER TABLE a DROP CONSTRAINT A_P_FK;\n", verdictRemoves,
+			// Whether MySQL compares constraint names by case depends on a
+			// server setting codefit does not read; the table holds exactly one
+			// constraint the spelling can name, so the drop removes it (ADR
+			// 0095). Two such candidates would mark.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk= proven"}},
 		{"mysql ALTER TABLE DROP bare column", my, myBase + "ALTER TABLE a DROP x;\n", verdictUnchanged,
 			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven"}},
 		{"mysql RENAME INDEX, then DROP INDEX new name", my, myBase + "ALTER TABLE a RENAME INDEX a_y_ix TO a_y_ix2;\nDROP INDEX a_y_ix2 ON a;\n", verdictRemoves,
@@ -384,8 +392,11 @@ func dropForms() []dropForm {
 			// The PERIOD item is reduced like the statement above; the bare
 			// names around it are constraints and resolve.
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=y fk= proven"}},
-		{"tsql DROP CONSTRAINT IF EXISTS of a name recorded only in another case", ts, tsBase + "ALTER TABLE a DROP CONSTRAINT IF EXISTS A_P_FK;\n", verdictMarks,
-			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
+		{"tsql DROP CONSTRAINT IF EXISTS of a name recorded only in another case", ts, tsBase + "ALTER TABLE a DROP CONSTRAINT IF EXISTS A_P_FK;\n", verdictRemoves,
+			// T-SQL name case follows the collation, which codefit does not
+			// read; exactly one constraint can be meant, so it is removed (ADR
+			// 0095). Two such candidates would mark.
+			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk= proven"}},
 		{"tsql DROP COLUMN", ts, tsBase + "ALTER TABLE a DROP COLUMN x;\n", verdictUnchanged,
 			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven"}},
 		{"tsql sp_rename an index, then DROP INDEX new name", ts, tsBase + "EXEC sp_rename N'a.a_y_ix', N'a_y_ix2', N'INDEX';\nDROP INDEX a_y_ix2 ON a;\n", verdictMarks,

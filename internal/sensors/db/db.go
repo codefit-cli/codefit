@@ -287,12 +287,19 @@ func completenessNote(s *coredb.Schema) string {
 
 	var parts []string
 	reasonsShown := 0
-	dropGroups, otherGroups := 0, 0
+	// A "drop group" is one whose tables may hold structure the database does
+	// not attach to them: marked by an unresolved DROP (ADR 0094) or by a name
+	// codefit could not attach to one object (ADR 0095). Both use the same
+	// predicate the rules consult, so the note says what really abstained.
+	dropGroups, otherGroups, ambiguousGroups := 0, 0, 0
 	for _, reason := range reasonOrder {
-		if strings.Contains(reason, string(coredb.ReasonUnresolvedDrop)) {
+		if coredb.NoteMayHoldStaleStructure(reason) {
 			dropGroups++
 		} else {
 			otherGroups++
+		}
+		if strings.Contains(reason, string(coredb.ReasonAmbiguousName)) {
+			ambiguousGroups++
 		}
 	}
 	for _, reason := range reasonOrder {
@@ -312,7 +319,7 @@ func completenessNote(s *coredb.Schema) string {
 		// objects as PRESENT abstained as well — and saying only "absence-based"
 		// would understate it.
 		abstained := "Absence-based DB/DW rules abstained on them."
-		if strings.Contains(reason, string(coredb.ReasonUnresolvedDrop)) {
+		if coredb.NoteMayHoldStaleStructure(reason) {
 			abstained = "Absence-based DB/DW rules abstained on them, and so did every rule that reads an index, " +
 				"a key or a foreign key as present (DB-011a, DB-011b, DB-051 and the code×schema cross DB-010/DB-013)."
 		}
@@ -362,7 +369,10 @@ func completenessNote(s *coredb.Schema) string {
 		// TestSensorDB_CompletenessNote_DeclaresCrossrulesExceptionWhenNonEmpty).
 		parts = append(parts, "Declared exception: the code×schema cross (DB-010/DB-013) does not consult "+
 			"this completeness signal and may still emit surface items over these tables.")
-		if dropGroups > 0 {
+		switch {
+		case ambiguousGroups > 0:
+			parts = append(parts, "It abstains on the tables an unresolved DROP or an ambiguous name marked.")
+		case dropGroups > 0:
 			parts = append(parts, "It abstains on the tables an unresolved DROP marked.")
 		}
 	}
