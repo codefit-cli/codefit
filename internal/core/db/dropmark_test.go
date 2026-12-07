@@ -46,8 +46,8 @@ func reasonConstants(t *testing.T) map[string]string {
 			}
 		}
 	}
-	if len(out) < 5 {
-		t.Fatalf("found %d Reason constants, want at least the five known today: %v", len(out), out)
+	if len(out) < 6 {
+		t.Fatalf("found %d Reason constants, want at least the six known today: %v", len(out), out)
 	}
 	if out["ReasonUnresolvedDrop"] != string(db.ReasonUnresolvedDrop) {
 		t.Fatalf("census does not see ReasonUnresolvedDrop as declared: %v", out)
@@ -71,16 +71,18 @@ func TestReasons_NoneContainsAnother(t *testing.T) {
 }
 
 // TestTable_MayHoldDroppedStructure_OnlyForTheDropReason: the predicate is true
-// for a table marked under ReasonUnresolvedDrop, alone or among other reasons,
-// and false for every other reason — the narrowness that keeps projects that
-// never drop anything audited exactly as before.
+// for a table marked under ReasonUnresolvedDrop or ReasonAmbiguousName (ADR
+// 0095 extends the predicate rather than adding a parallel one), alone or among
+// other reasons, and false for every other reason — the narrowness that keeps
+// projects that never drop anything and spell every name one way audited
+// exactly as before.
 func TestTable_MayHoldDroppedStructure_OnlyForTheDropReason(t *testing.T) {
 	pos := db.Pos{File: "V2__x.sql", Line: 1}
 	for name, v := range reasonConstants(t) {
 		var tb db.Table
 		tb.Complete = true
 		tb.MarkUnproven(db.Reason(v), "ALTER TABLE t DROP CONSTRAINT c;", pos)
-		want := name == "ReasonUnresolvedDrop"
+		want := name == "ReasonUnresolvedDrop" || name == "ReasonAmbiguousName"
 		if got := tb.MayHoldDroppedStructure(); got != want {
 			t.Errorf("marked only under %s: MayHoldDroppedStructure=%v, want %v", name, got, want)
 		}
@@ -96,5 +98,17 @@ func TestTable_MayHoldDroppedStructure_OnlyForTheDropReason(t *testing.T) {
 	if !tb.MayHoldDroppedStructure() || tb.StructureProven() {
 		t.Fatalf("marked under two reasons: MayHoldDroppedStructure=%v StructureProven=%v, want true/false (note=%q)",
 			tb.MayHoldDroppedStructure(), tb.StructureProven(), tb.Note)
+	}
+
+	var amb db.Table
+	amb.Complete = true
+	amb.MarkUnproven(db.ReasonPartitionChildInheritsStructure, "CREATE TABLE c PARTITION OF p DEFAULT;", pos)
+	amb.MarkUnproven(db.ReasonAmbiguousName, "ALTER TABLE Ledger ADD COLUMN note INT;", pos)
+	if !amb.MayHoldDroppedStructure() || amb.StructureProven() {
+		t.Fatalf("marked by an ambiguous name among another reason: MayHoldDroppedStructure=%v StructureProven=%v (note=%q)",
+			amb.MayHoldDroppedStructure(), amb.StructureProven(), amb.Note)
+	}
+	if !db.NoteMayHoldStaleStructure(amb.Note) || db.NoteMayHoldStaleStructure(string(db.ReasonPartitionChildInheritsStructure)) {
+		t.Fatal("NoteMayHoldStaleStructure disagrees with the table predicate")
 	}
 }
