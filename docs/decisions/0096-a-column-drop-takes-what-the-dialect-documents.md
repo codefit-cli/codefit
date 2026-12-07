@@ -79,8 +79,10 @@ ADR 0095's reason. There is no second comparison.
 
 The words are now read as tokens (`leadingKeyword`), where the old code stripped the
 letters `COLUMN` as a text prefix. This is a deliberate change of behavior outside the
-held-column case: before, a bare `DROP columnx` looked for a column `x`, removed nothing,
-and left `columnx` and its index on a proven table. Now `columnx` is that column. The
+held-column case: before, a bare `DROP columnx` was read as a drop of a column `x`: it
+removed `x` when the table had one, leaving every index and key on `x` in the model as
+every column drop then did, removed nothing when the table had no `x`, and in both cases
+left `columnx` and its index on a proven table. Now `columnx` is that column. The
 differential (see Consequences) found no fixture of this shape.
 
 **5. Every holder of a column name.** Read in `internal/providers/sqlddl/dropcolumn.go`:
@@ -114,8 +116,11 @@ a PostgreSQL whole-row reference (the table's name) is not detected.
 
 **7. Removal path.** An object a column drop removes goes through `removeIndexAt` and
 `removeConstraint` in `drop.go`, the functions a `DROP INDEX` or `DROP CONSTRAINT` uses, so
-its recorded name goes with it: a later `DROP CONSTRAINT IF EXISTS` of that name provably
-names nothing, and a later `CREATE INDEX IF NOT EXISTS` of it creates the index again.
+its recorded name goes with it: a later `DROP CONSTRAINT IF EXISTS` of that name names
+nothing the model holds, and it is resolved as provably naming nothing only when the table
+holds no constraint written without a name (an inline `id INT PRIMARY KEY`, for example);
+otherwise it marks the table, the ADR 0094 rule. A later `CREATE INDEX IF NOT EXISTS` of
+it creates the index again.
 
 **8. Drop and re-add.** The column and every object it held leave together, so a column
 added again carries none of them.
@@ -135,10 +140,13 @@ about stays.
 accounted as `db.OutcomeColumnDropApplied`, and a file made only of such statements is
 named in the note as dropping a column with the objects that held it. A marking drop
 leaves a position through the table's unreduced entry, as every mark does. A drop of a
-column nothing holds is accounted exactly as before this change (point 12 requires a
+column nothing holds — no index, key or foreign key lists it, and no index text the reader
+does not keep names it under the dialect's case rule — is accounted exactly as before this change (point 12 requires a
 byte-identical result for it), which keeps an existing over-report: a file made only of
 such drops is still reported as one codefit read nothing from. That is noisy, never a
-false all-clear.
+false all-clear. The name in kept text is compared under the case rule alone, so under
+SQL Server a predicate naming `"A"` marks a drop of another column `a` of the same table:
+an over-mark, never a false all-clear.
 
 ### The table of marks
 

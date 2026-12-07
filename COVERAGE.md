@@ -2421,17 +2421,21 @@ exists to prevent — so they get their own answer
     - *Forms read:* `DROP COLUMN` and the bare `DROP <name>` (PostgreSQL, MySQL),
       `IF EXISTS`, `CASCADE` or `RESTRICT`, and several drops in one `ALTER`,
       applied in order. The words are read as tokens, so a bare column whose
-      name only starts with the letters `COLUMN` is that column (before,
-      `DROP columnx` removed nothing and left the index on `columnx` on a proven
-      table).
+      name only starts with the letters `COLUMN` is that column (before, a bare
+      `DROP columnx` was read as a drop of a column `x`: it removed `x` when the
+      table had one, leaving every index on `x` in the model as every column
+      drop then did, and left `columnx` and its index on a proven table).
     - An object removed this way leaves through the same path a `DROP` of it
       takes, so its recorded name goes with it, and a column dropped and
       re-added does not get the old objects back.
     - *Parts the model does not keep* — a partial index's `WHERE` predicate, an
-      `INCLUDE` list, an expression index, the text after a key's column list,
-      a MySQL prefix or functional key part — are kept as text and searched for
-      the column's name under the dialect's case rule (string literals skipped,
-      a quoted name read whole); a mention marks the table and never removes
+      `INCLUDE` list, the text after a key's column list, a MySQL prefix or
+      functional key part — are kept as text and searched for the column's name
+      under the dialect's case rule (string literals skipped, a quoted name read
+      whole). A `CREATE INDEX` on an expression is not among them: it already
+      leaves its table not proven from its creation. The name is compared under
+      the case rule alone, so under SQL Server a predicate naming `"A"` also
+      marks a drop of another column `a`. A mention marks the table and never removes
       anything itself (PostgreSQL still drops whole an object whose column list
       holds the column).
     - *Marks* — reason *"a DROP COLUMN on this table, or on a table its foreign
@@ -2441,8 +2445,9 @@ exists to prevent — so they get their own answer
       object it could not decide about stays; the same rules abstain as on a
       table marked for an unresolved drop.
     - A migration file whose drops were all reproduced this way is declared as
-      such in the note; a file that only drops columns nothing holds is
-      reported as before this change.
+      such in the note; a file that only drops columns nothing holds — no
+      index, key or foreign key lists them and no kept index text names them
+      under the dialect's case rule — is reported as before this change.
   - **Not handled:** what `DROP COLUMN` does to a `CHECK`, `EXCLUDE` or
     `DEFAULT` constraint, a view, a trigger, a generated column or statistics
     (the model holds none of them; their recorded names stay); a PostgreSQL

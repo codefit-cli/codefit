@@ -31,8 +31,11 @@ All notable changes to codefit are documented here. The format is based on
   the rules that read their indexes, keys and foreign keys abstain as they do on a table
   an unresolved `DROP` marked, and the note of `codefit-scan-db` and of
   `codefit-scan-all`'s `db` section names the tables and the reason. A bare `DROP columnx`
-  now drops the column `columnx` (it used to look for a column `x`). A project that drops
-  no column an index, a key or a foreign key holds gets a byte-identical result. The rules
+  now drops the column `columnx` (it used to be read as a drop of a column `x`, removing
+  `x` when the table had one). A project that drops no column an index, a key or a foreign
+  key holds, and no column whose name appears in index text codefit does not keep (a
+  predicate or an `INCLUDE` list, compared under the dialect's case rule, so under SQL
+  Server a predicate naming `"A"` counts for a column `a`), gets a byte-identical result. The rules
   and limits are in `db.sqlddl-drop-index-and-constraint` in `COVERAGE.md` and
   `codefit-coverage`.
   ([ADR 0096](docs/decisions/0096-a-column-drop-takes-what-the-dialect-documents.md))

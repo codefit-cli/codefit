@@ -284,6 +284,38 @@ func TestDropColumn_AnUnkeptIndexPartThatMentionsTheColumnMarks(t *testing.T) {
 	}
 }
 
+// Point 6 for the keys: the INCLUDE list of a primary key (table-level and
+// inline) and of an inline UNIQUE is text the model does not keep. A drop of a
+// column it names marks the table; a drop of a column it does not name only
+// removes the column.
+func TestDropColumn_AKeysIncludeListThatNamesTheColumnMarks(t *testing.T) {
+	for _, tc := range []struct{ name, init, drop, want string }{
+		{"table-level primary key, named column",
+			"CREATE TABLE line (id INT, note INT, memo INT, CONSTRAINT line_pk PRIMARY KEY (id) INCLUDE (note));\n",
+			"ALTER TABLE line DROP COLUMN note;\n", "cols=id,memo pk=id idx= fk= colmark"},
+		{"table-level primary key, other column",
+			"CREATE TABLE line (id INT, note INT, memo INT, CONSTRAINT line_pk PRIMARY KEY (id) INCLUDE (note));\n",
+			"ALTER TABLE line DROP COLUMN memo;\n", "cols=id,note pk=id idx= fk= proven"},
+		{"inline primary key, named column",
+			"CREATE TABLE line (id INT PRIMARY KEY INCLUDE (note), note INT, memo INT);\n",
+			"ALTER TABLE line DROP COLUMN note;\n", "cols=id,memo pk=id idx= fk= colmark"},
+		{"inline primary key, other column",
+			"CREATE TABLE line (id INT PRIMARY KEY INCLUDE (note), note INT, memo INT);\n",
+			"ALTER TABLE line DROP COLUMN memo;\n", "cols=id,note pk=id idx= fk= proven"},
+		{"inline unique, named column",
+			"CREATE TABLE line (id INT PRIMARY KEY, code INT UNIQUE INCLUDE (note), note INT, memo INT);\n",
+			"ALTER TABLE line DROP COLUMN note;\n", "cols=id,code,memo pk=id idx=u:code fk= colmark"},
+		{"inline unique, other column",
+			"CREATE TABLE line (id INT PRIMARY KEY, code INT UNIQUE INCLUDE (note), note INT, memo INT);\n",
+			"ALTER TABLE line DROP COLUMN memo;\n", "cols=id,code,note pk=id idx=u:code fk= proven"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := pgDropAudit(t, map[string]string{"V1__init.sql": tc.init, "V2__drop.sql": tc.drop})
+			wantShapes(t, r, map[string]string{"line": tc.want})
+		})
+	}
+}
+
 // Check 10: a dropped column no index, key or foreign key holds changes nothing
 // but the column, in every dialect — the scan is the one main produced.
 func TestDropColumn_AColumnNothingHoldsOnlyLeavesTheColumns(t *testing.T) {
