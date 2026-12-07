@@ -46,8 +46,8 @@ func reasonConstants(t *testing.T) map[string]string {
 			}
 		}
 	}
-	if len(out) < 6 {
-		t.Fatalf("found %d Reason constants, want at least the six known today: %v", len(out), out)
+	if len(out) < 7 {
+		t.Fatalf("found %d Reason constants, want at least the seven known today: %v", len(out), out)
 	}
 	if out["ReasonUnresolvedDrop"] != string(db.ReasonUnresolvedDrop) {
 		t.Fatalf("census does not see ReasonUnresolvedDrop as declared: %v", out)
@@ -71,18 +71,18 @@ func TestReasons_NoneContainsAnother(t *testing.T) {
 }
 
 // TestTable_MayHoldDroppedStructure_OnlyForTheDropReason: the predicate is true
-// for a table marked under ReasonUnresolvedDrop or ReasonAmbiguousName (ADR
-// 0095 extends the predicate rather than adding a parallel one), alone or among
-// other reasons, and false for every other reason — the narrowness that keeps
-// projects that never drop anything and spell every name one way audited
-// exactly as before.
+// for a table marked under ReasonUnresolvedDrop, ReasonAmbiguousName (ADR 0095)
+// or ReasonColumnDropNotReproduced (ADR 0096) — each extends the predicate
+// rather than adding a parallel one — alone or among other reasons, and false
+// for every other reason: the narrowness that keeps projects that never drop
+// anything and spell every name one way audited exactly as before.
 func TestTable_MayHoldDroppedStructure_OnlyForTheDropReason(t *testing.T) {
 	pos := db.Pos{File: "V2__x.sql", Line: 1}
 	for name, v := range reasonConstants(t) {
 		var tb db.Table
 		tb.Complete = true
 		tb.MarkUnproven(db.Reason(v), "ALTER TABLE t DROP CONSTRAINT c;", pos)
-		want := name == "ReasonUnresolvedDrop" || name == "ReasonAmbiguousName"
+		want := name == "ReasonUnresolvedDrop" || name == "ReasonAmbiguousName" || name == "ReasonColumnDropNotReproduced"
 		if got := tb.MayHoldDroppedStructure(); got != want {
 			t.Errorf("marked only under %s: MayHoldDroppedStructure=%v, want %v", name, got, want)
 		}
@@ -110,5 +110,14 @@ func TestTable_MayHoldDroppedStructure_OnlyForTheDropReason(t *testing.T) {
 	}
 	if !db.NoteMayHoldStaleStructure(amb.Note) || db.NoteMayHoldStaleStructure(string(db.ReasonPartitionChildInheritsStructure)) {
 		t.Fatal("NoteMayHoldStaleStructure disagrees with the table predicate")
+	}
+
+	var col db.Table
+	col.Complete = true
+	col.MarkUnproven(db.ReasonTableNeverDeclared, "ALTER TABLE t ADD COLUMN x INT;", pos)
+	col.MarkUnproven(db.ReasonColumnDropNotReproduced, "ALTER TABLE t DROP COLUMN x;", pos)
+	if !col.MayHoldDroppedStructure() || col.StructureProven() || !db.NoteMayHoldStaleStructure(col.Note) {
+		t.Fatalf("marked by a column drop among another reason: MayHoldDroppedStructure=%v StructureProven=%v (note=%q)",
+			col.MayHoldDroppedStructure(), col.StructureProven(), col.Note)
 	}
 }

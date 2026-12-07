@@ -281,7 +281,10 @@ func dropForms() []dropForm {
 			"CREATE TABLE k (id INT PRIMARY KEY, \"constraint\" INT, \"index\" INT, key INT);\n" +
 				"CREATE INDEX k_key_ix ON k (key);\n" +
 				"ALTER TABLE k DROP COLUMN \"constraint\";\nALTER TABLE k DROP \"index\";\nALTER TABLE k DROP key;\n", verdictUnchanged,
-			map[string]string{"k": "cols=id pk=id idx=key fk= proven"}},
+			// Still three column drops, never a constraint or index drop. Since
+			// ADR 0096 the drop of `key` also takes k_key_ix, the index that
+			// held the column: PostgreSQL drops an index with its column.
+			map[string]string{"k": "cols=id pk=id idx= fk= proven"}},
 		{"pg ALTER COLUMN … DROP DEFAULT | NOT NULL | IDENTITY | EXPRESSION", pg, pgBase +
 			"ALTER TABLE a ALTER COLUMN y DROP DEFAULT;\nALTER TABLE a ALTER COLUMN y DROP NOT NULL;\n" +
 			"ALTER TABLE a ALTER COLUMN id DROP IDENTITY IF EXISTS;\nALTER TABLE a ALTER COLUMN x DROP EXPRESSION;\n", verdictUnchanged,
@@ -333,8 +336,11 @@ func dropForms() []dropForm {
 			// constraint the spelling can name, so the drop removes it (ADR
 			// 0095). Two such candidates would mark.
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk= proven"}},
-		{"mysql ALTER TABLE DROP bare column", my, myBase + "ALTER TABLE a DROP x;\n", verdictUnchanged,
-			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven"}},
+		{"mysql ALTER TABLE DROP bare column", my, myBase + "ALTER TABLE a DROP x;\n", verdictMarks,
+			// Still a column drop, never a constraint drop. Since ADR 0096 the
+			// table is marked: x is in the UNIQUE a_x_uq, and what MySQL does
+			// to a unique when its column is dropped is not reproduced.
+			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
 		{"mysql RENAME INDEX, then DROP INDEX new name", my, myBase + "ALTER TABLE a RENAME INDEX a_y_ix TO a_y_ix2;\nDROP INDEX a_y_ix2 ON a;\n", verdictRemoves,
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x fk=p_id>p.id proven"}},
 		{"mysql RENAME TABLE, then DROP INDEX on the new name", my, myBase + "RENAME TABLE a TO a2;\nDROP INDEX a_y_ix ON a2;\n", verdictMarks,
@@ -397,8 +403,11 @@ func dropForms() []dropForm {
 			// read; exactly one constraint can be meant, so it is removed (ADR
 			// 0095). Two such candidates would mark.
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk= proven"}},
-		{"tsql DROP COLUMN", ts, tsBase + "ALTER TABLE a DROP COLUMN x;\n", verdictUnchanged,
-			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id proven"}},
+		{"tsql DROP COLUMN", ts, tsBase + "ALTER TABLE a DROP COLUMN x;\n", verdictMarks,
+			// Still a column drop. Since ADR 0096 the table is marked: x is in
+			// the UNIQUE a_x_uq, and SQL Server refuses to drop a column a
+			// constraint uses, so the model and the database disagree.
+			map[string]string{"a": "cols=id,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
 		{"tsql sp_rename an index, then DROP INDEX new name", ts, tsBase + "EXEC sp_rename N'a.a_y_ix', N'a_y_ix2', N'INDEX';\nDROP INDEX a_y_ix2 ON a;\n", verdictMarks,
 			// sp_rename forgets every recorded name: what it renamed is not read.
 			map[string]string{"a": "cols=id,x,y,p_id pk=id idx=u:x|y fk=p_id>p.id drop"}},
