@@ -214,9 +214,10 @@ means codefit could not prove one, never that it did not look.
 - In a migration, only ` + "`ALTER TABLE … DROP CONSTRAINT`" + ` (or T-SQL's bare ` + "`DROP <name>`" + `) and a
   standalone ` + "`DROP INDEX`" + ` remove an object, and only when the name resolves to exactly one
   recorded object. MySQL's ` + "`ALTER TABLE … DROP INDEX | KEY | PRIMARY KEY | FOREIGN KEY`" + ` always
-  marks the table not proven; so does a name that is unresolved, matches a recorded one only
-  in another case, or could belong to more than one table (every table it can affect is
-  marked). On a marked table the rules that read its indexes, keys and foreign keys stay
+  marks the table not proven; so does a name that is unresolved or could belong to more than
+  one table (every table it can affect is marked). Any name resolves as the configured dialect
+  resolves it, letter case included; a name that could mean two or more objects marks every
+  table involved not proven. On a marked table the rules that read its indexes, keys and foreign keys stay
   silent, and the ` + "`note`" + ` names the table and the reason — read that table's DDL yourself. A
   ` + "`DROP INDEX`" + ` no table could hold is only declared in the ` + "`note`" + `.
 - ` + "`measured: false`" + ` means codefit could NOT read the schema (none configured, no parser for
