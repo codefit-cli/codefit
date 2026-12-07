@@ -18,6 +18,14 @@ import (
 // SURFACE, never a deterministic finding, so the blast radius is a possible
 // surface item over unproven structure, never a false affirmation).
 //
+// The one exception, and it is deliberately NOT StructureProven (ADR 0094):
+// both rules abstain on a table an unresolved DROP of an index or a constraint
+// marked (db.Table.MayHoldDroppedStructure), because there the model may still
+// hold an index or key the database no longer has and "covered" could be
+// stale. That narrower predicate leaves every other unproven table exactly as
+// this lock describes; the table of rules is internal/sensors/db's
+// drop_rule_table_test.go.
+//
 // Same go/ast walk discipline as internal/core/syntax/hasError_callsites_test.go
 // (this project already parses its own Go source this way; that file was
 // hasError_debt_test.go until its debt was paid, and it shows what this lock

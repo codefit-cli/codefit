@@ -210,6 +210,12 @@ func (db011) ID() string { return "DB-011a" }
 func (db011) Check(s *db.Schema) ([]findings.Finding, []findings.SurfaceItem) {
 	var out []findings.SurfaceItem
 	for _, t := range s.Tables {
+		if t.MayHoldDroppedStructure() {
+			// ABSTAIN (ADR 0094): an unresolved DROP may have removed one of
+			// these indexes from the database; a duplicate the model still
+			// carries may no longer exist.
+			continue
+		}
 		idxs := append([]db.Index(nil), t.Indexes...)
 		sort.SliceStable(idxs, func(i, j int) bool { return idxs[i].Pos.Line < idxs[j].Pos.Line })
 		type key struct {

@@ -28,6 +28,11 @@ func (db051) Check(s *db.Schema) ([]findings.Finding, []findings.SurfaceItem) {
 	cols := columnIndex(s)
 	var out []findings.SurfaceItem
 	for _, t := range s.Tables {
+		if t.MayHoldDroppedStructure() {
+			// ABSTAIN (ADR 0094): an unresolved DROP may have removed this
+			// foreign key from the database.
+			continue
+		}
 		local := cols[t.Name]
 		for _, fk := range t.ForeignKeys {
 			mismatch, textKey, resolved := false, false, false

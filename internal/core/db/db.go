@@ -166,6 +166,16 @@ const (
 	// up parts only. It was read and recognized as a down part; it is accounted
 	// for, not lost, and Schema.DownParts names where it was.
 	OutcomeNotAppliedDownPart StatementOutcome = "not-applied-down-part"
+	// OutcomeDropResolved: the statement is a DROP of an index or a
+	// constraint the reducer resolved (ADR 0094) — it named exactly one object
+	// the model held, and exactly that object left the model, or it provably
+	// referred to nothing (an IF EXISTS drop of a name the table never held,
+	// with nothing unnamed it could be naming). A removal leaves no position
+	// behind BY DEFINITION, exactly like an idempotent re-declaration, so a
+	// migration made only of such drops would otherwise read as a file codefit
+	// could not read. A drop the reducer could NOT resolve is never counted
+	// here: it marks its table not proven, and that mark is its trace.
+	OutcomeDropResolved StatementOutcome = "drop-resolved"
 )
 
 // SourceStatements is one source file's statement census.
@@ -395,6 +405,17 @@ const (
 	// over this table would report "no primary key" about a table whose
 	// primary key is declared on its parent.
 	ReasonPartitionChildInheritsStructure Reason = "this table is declared as a partition of another table: its columns and keys are inherited from the parent, not declared here"
+	// ReasonUnresolvedDrop: a DROP of an index or a constraint affecting this
+	// table (ALTER TABLE … DROP CONSTRAINT, a standalone DROP INDEX, a MySQL
+	// ALTER TABLE … DROP PRIMARY KEY / FOREIGN KEY / INDEX / KEY) could not be
+	// resolved to exactly the object it removes (ADR 0094). It is the one
+	// reason whose risk points the OTHER way from the rest: every other reason
+	// says the model may be MISSING structure a statement declared, this one
+	// says the model may still HOLD an index, a key or a foreign key the
+	// database no longer has. That is why a rule that reads those objects as
+	// PRESENT (a duplicate index, a foreign key's type) must abstain on it too,
+	// not only the absence-based ones — see MayHoldDroppedStructure.
+	ReasonUnresolvedDrop Reason = "a DROP of an index or a constraint on this table names an object codefit could not resolve, so the model may still hold an index, key or foreign key the database no longer has"
 )
 
 // MarkUnproven records that a statement affecting t could not be reduced. It
@@ -424,6 +445,29 @@ func (t *Table) MarkUnproven(reason Reason, text string, pos Pos) {
 // Complete==false as grounds to abstain (or, for DB-050, to route to a
 // surface item instead of affirming), never to emit a deterministic finding.
 func (t Table) StructureProven() bool { return t.Complete }
+
+// MayHoldDroppedStructure reports whether t was marked under
+// ReasonUnresolvedDrop: a DROP of one of its indexes or constraints named an
+// object the parser could not resolve, so an index, the primary key, a unique
+// or a foreign key the model still carries may be gone from the database
+// (ADR 0094).
+//
+// It is a NARROWER question than StructureProven, and the narrowness is the
+// point. Every other unproven reason means "something may be missing", which
+// only an absence-based rule must care about; this one means "something
+// present may be stale", which a rule that reads indexes, keys or foreign keys
+// as present (a duplicate or prefix-redundant index, a foreign key's type, an
+// index that covers a filtered column) must care about as well. A rule that
+// consulted StructureProven for that purpose would also abstain on every
+// table marked for a reason that cannot produce a stale object, and change
+// the audit of projects that never drop anything.
+//
+// It reads Note, the deduplicated list of closed reasons MarkUnproven keeps,
+// so it survives any copy or serialization of the table; no other Reason
+// contains this one's text (locked by TestReasons_NoneContainsAnother).
+func (t Table) MayHoldDroppedStructure() bool {
+	return strings.Contains(t.Note, string(ReasonUnresolvedDrop))
+}
 
 // Column is one field of a table. Type is the neutral classification; RawType is
 // the origin type verbatim ("String", "String @db.Text", "Role") so a rule can

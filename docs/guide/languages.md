@@ -216,6 +216,19 @@ Concretely, on `main` — so you know exactly what to expect without reading
   every one it skipped. Down conventions outside those exact forms are still applied, and
   are listed under `db.migration-down-parts` in [COVERAGE.md](../../COVERAGE.md).
 
+  In an up part, an `ALTER TABLE … DROP CONSTRAINT` (or T-SQL's bare `DROP <name>`) or a
+  standalone `DROP INDEX` removes an object only when its name resolves to exactly one
+  object codefit recorded while reading (`CREATE INDEX <name>`, `CONSTRAINT <name> …`).
+  These mark instead — an auto-generated name such as `<table>_<column>_fkey`, a name no
+  migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`
+  (always), a name that matches a recorded one only in another case, a name more than one
+  table could hold: the table or tables the drop can affect are marked
+  structure-not-proven, the rules that read their indexes, keys and foreign keys stay
+  silent on them, and the scan note names the table and the reason. An `IF EXISTS` drop of
+  a name nothing on the table could carry changes nothing, and a `DROP INDEX` that no table
+  could hold is only declared in the note. The forms, verdicts and limits
+  are under `db.sqlddl-drop-index-and-constraint` in [COVERAGE.md](../../COVERAGE.md).
+
   codefit audits the schema's **structural quality** (keys, indexes, column shape, and
   name-heuristic smells), **view** sensitive-column exposure, the **routine bodies** of
   stored procedures, functions, and triggers (dynamic SQL, missing exception handling,

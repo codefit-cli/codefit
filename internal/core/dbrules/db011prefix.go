@@ -62,6 +62,11 @@ func (db011prefix) ID() string { return "DB-011b" }
 func (db011prefix) Check(s *db.Schema) ([]findings.Finding, []findings.SurfaceItem) {
 	var out []findings.SurfaceItem
 	for _, t := range s.Tables {
+		if t.MayHoldDroppedStructure() {
+			// ABSTAIN (ADR 0094): an unresolved DROP may have removed the
+			// subsumed index or its coverer from the database.
+			continue
+		}
 		for _, ix := range t.Indexes {
 			if ix.Unique {
 				continue // a UNIQUE index is never subsumed — see type doc
