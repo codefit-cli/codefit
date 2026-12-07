@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"strconv"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -157,12 +159,59 @@ func Serve(ctx context.Context) error {
 // tool, wrapping it in the SDK's typed handler signature. The adapter only
 // forwards. The input schema is derived from In and then normalized for the
 // strict subset Google/Gemini enforces (see geminiInputSchema).
+//
+// addTool is codefit's ONE recovery point (ADR 0097): every tool is registered
+// here, so every call runs under recoverTool. No handler carries a recover of
+// its own, and the reader does not either.
 func addTool[In, Out any](s *mcpsdk.Server, name, desc string, h func(In) (Out, error)) {
 	mcpsdk.AddTool(s, &mcpsdk.Tool{Name: name, Description: desc, InputSchema: geminiInputSchema[In](name)},
-		func(_ context.Context, _ *mcpsdk.CallToolRequest, in In) (*mcpsdk.CallToolResult, Out, error) {
-			out, err := h(in)
+		func(_ context.Context, _ *mcpsdk.CallToolRequest, in In) (_ *mcpsdk.CallToolResult, out Out, err error) {
+			defer recoverTool(name, &err)
+			if probe := toolEntryProbe; probe != nil {
+				probe(name)
+			}
+			out, err = h(in)
 			return nil, out, err
 		})
+}
+
+// toolEntryProbe is nil in production. A test sets it to run code at the entry
+// of every tool call, inside the recovery point, before the handler.
+var toolEntryProbe func(tool string)
+
+// recoverTool, deferred by addTool, turns a panic inside a tool call into the
+// call's error. Neither codefit nor the MCP SDK recovered one before ADR 0097,
+// so a single bad input ended `codefit mcp serve` and the agent's call was never
+// answered. The SDK sends a returned error as a tool result with isError: true
+// and the error's text as its only content — no structured result, so nothing
+// a caller can read as a scan. Returning a partial or degraded result instead
+// would be worse than the crash: an unknown failure is not a known limit, and
+// an empty finding list after one reads as "clean". The stack goes to the log
+// (stderr under `mcp serve`), never into the answer.
+//
+// It covers the goroutine that runs the handler; no handler starts another.
+func recoverTool(tool string, err *error) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	slog.Error("codefit tool failed internally; the call audited nothing",
+		"tool", tool, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+	*err = toolFailure(tool, v)
+}
+
+// toolFailure is the error a recovered tool call answers with. It names the
+// tool, says the call audited nothing and so is neither a clean result nor a
+// reason to unblock, carries the panic value, and asks for a report.
+func toolFailure(tool string, v any) error {
+	const what = "%s failed inside codefit, so this call audited NOTHING: it produced no finding, no surface and no " +
+		"`blocked` verdict. This is NOT a clean result and NOT a reason to consider the change unblocked; treat " +
+		"what it was asked to audit as not audited. Please report it at https://github.com/codefit-cli/codefit/issues " +
+		"with the input that triggered it (codefit's log on stderr has the stack trace). Internal failure: "
+	if e, ok := v.(error); ok {
+		return fmt.Errorf(what+"%w", tool, e)
+	}
+	return fmt.Errorf(what+"%v", tool, v)
 }
 
 // geminiInputSchema derives the JSON schema for In (exactly as the SDK would) and
