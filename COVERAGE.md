@@ -2509,11 +2509,12 @@ exists to prevent — so they get their own answer
     `ALTER TABLE` drop forms by name; treating an `IF EXISTS` drop of an unknown
     name as harmless when the table holds an unnamed constraint; a MySQL or
     MariaDB constraint written with **no name after `CONSTRAINT`** (an unquoted
-    `PRIMARY`, `UNIQUE`, `FOREIGN` or `CHECK` right after the word; at column
-    level also `REFERENCES`, `NOT`, `NULL` or `DEFAULT`) is read **exactly as the
-    same statement without the word `CONSTRAINT`** (ADR 0098), on
-    `ALTER TABLE … ADD`, in a `CREATE TABLE` body (missing-comma recovery
-    included) and at column level, under every configured dialect, since the
+    `PRIMARY`, `UNIQUE`, `FOREIGN` or `CHECK` right after the word, past any
+    whitespace, a CRLF or CR line break included; at column level also
+    `REFERENCES`, `NOT`, `NULL` or `DEFAULT`) is read **exactly as the same
+    statement without the word `CONSTRAINT`** (ADR 0098), on
+    `ALTER TABLE … ADD` (list continuations included), in a `CREATE TABLE` body
+    (missing-comma recovery included) and at column level, under every configured dialect, since the
     form is not checked against the dialect: `CONSTRAINT UNIQUE KEY (c)`,
     `CONSTRAINT PRIMARY KEY (id)` and
     `CONSTRAINT FOREIGN KEY (c) REFERENCES p (id)` keep the uniqueness, key or
@@ -2522,9 +2523,14 @@ exists to prevent — so they get their own answer
     does against that bare statement; a quoted keyword (`` `UNIQUE` ``,
     `[CHECK]`) or a name that only starts with one (`uniqueness`, `foreign_x`)
     stays the constraint's name; what still does **not** read as its bare twin:
-    a malformed `CONSTRAINT PRIMARY` or `CONSTRAINT FOREIGN` with no `KEY` marks
-    the table with the statement-could-not-be-reduced reason, as before, where
-    its twin would read a column named `primary` or `foreign`; a column-level
+    in a `CREATE TABLE` body, `CONSTRAINT PRIMARY` or `CONSTRAINT FOREIGN` with
+    no `KEY` right after it (`KEY` missing, or separated from it by a tab, two
+    or more spaces or a line break) marks the table with the
+    statement-could-not-be-reduced reason, where its twin reads a column named
+    `PRIMARY` or `FOREIGN` and stays proven; in a file with CR line endings
+    only, where nothing but the line break separates a column's type from
+    `CONSTRAINT` and its keyword, the type reads both words, as the twin's type
+    reads its keyword (both unknown); a column-level
     `c INT CONSTRAINT FOREIGN KEY REFERENCES p (id)` keeps the column's type
     `INT` where its twin, SQL Server's inline `FOREIGN KEY REFERENCES` form,
     reads `FOREIGN KEY` into the type, unmapped (both keep the foreign key), and
@@ -2532,7 +2538,11 @@ exists to prevent — so they get their own answer
     item glued by a missing comma whose `FOREIGN KEY` carries a quoted index
     name; the name MySQL generates for such a constraint (`t_ibfk_1`,
     `t_chk_1`) is not derived, so a drop by that name is read as the drop of an
-    unknown name; a named
+    unknown name; a **named** constraint whose name follows `CONSTRAINT` after a
+    CRLF or CR line break is still read as before ADR 0098: in a body or an
+    `ALTER TABLE … ADD` as a column named `CONSTRAINT`, the table proven (a
+    `UNIQUE` lands on that column), and at column level with the word and the
+    name read into the column's type, unknown; a named
     `NOT NULL` constraint dropped by name leaves the column's nullability as it
     was (no rule reads it); T-SQL's `ALTER TABLE … ADD CONSTRAINT <name> DEFAULT
     … FOR <column>` is not reduced (as before), so a later drop of that name

@@ -22,9 +22,12 @@ All notable changes to codefit are documented here. The format is based on
   name, so on `ALTER TABLE … ADD` the foreign key, the uniqueness or the primary key became a
   plain index and the missing-index, duplicate-index and missing-primary-key items reasoned
   over a schema the database does not have; in a `CREATE TABLE` body the table was marked
-  as not reduced instead. Such a constraint is now read exactly as the same statement without
+  as not reduced instead. In a file with CRLF or CR line endings, a line break right after
+  `CONSTRAINT` made the `ALTER TABLE … ADD` item a column named `CONSTRAINT`, the key lost
+  and the table proven. Such a constraint is now read exactly as the same statement without
   the word `CONSTRAINT` — on `ALTER TABLE … ADD`, in a `CREATE TABLE` body and at column
-  level, under every dialect — and the names already recorded for the table are kept, so a
+  level, under every dialect, with any whitespace between the two words, a CRLF or CR line
+  break included — and the names already recorded for the table are kept, so a
   later drop resolves as it does against that statement. A quoted keyword or a name that only
   starts with one (`uniqueness`) stays a name. What still differs from that reading is
   declared in `db.sqlddl-drop-index-and-constraint`. See ADR 0098.

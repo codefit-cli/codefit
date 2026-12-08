@@ -70,10 +70,28 @@ spelling must produce. No new reading, mark, reason, note or dialect field is ad
    `foreign`; the nameless spelling still marks the table with the
    statement-could-not-be-reduced reason, as it did before this decision, because
    inventing a column from a malformed constraint is the worse lie.
+8. **Any whitespace separates the two words, a line break of any convention included.**
+   The reader's leading-keyword scans (`leadingKeyword`, `firstToken`) break on a space, a
+   tab, a line feed or `(`, not on a carriage return, so in a file with CRLF or CR line
+   endings `CONSTRAINT` followed by a line break read as the word `CONSTRAINT\r`: the first
+   version of this decision read that body item, and the `ALTER TABLE … ADD` item (as
+   `e87aea7` already did), as a column named `CONSTRAINT`, the key lost and the table
+   proven. The nameless form is now recognized through one check that accepts any
+   whitespace after the word (`afterConstraintWord`), called before the dispatch of a body
+   item, of an `ADD` item and of an `ADD`-list continuation, and by the split of a column's
+   type from its modifiers. Those two scans are not changed: they serve every statement,
+   and a named constraint after a carriage return keeps the reading it had (declared
+   below).
 
 ## What still differs from the twin, declared
 
-- The malformed item above.
+- The malformed item above, in a `CREATE TABLE` body, in a wider shape than "no `KEY`":
+  `CONSTRAINT PRIMARY` or `CONSTRAINT FOREIGN` separated from `KEY` by a tab, two or more
+  spaces or a line break also marks, while the twin (`PRIMARY<tab>KEY (id)`) reads a column
+  named `PRIMARY` or `FOREIGN` and stays proven — a defect of the bare reading, not changed.
+- In a file with CR line endings only, where nothing but the line break separates a
+  column's type from `CONSTRAINT` and its keyword, the type reads both words, as the twin's
+  type reads its keyword; both are typed unknown, with different raw text.
 - At column level, `c INT CONSTRAINT FOREIGN KEY REFERENCES p (id)` keeps the type `INT`
   while its twin, SQL Server's inline `FOREIGN KEY REFERENCES` form, reads `FOREIGN KEY`
   into the type, unmapped. Both keep the foreign key. The twin's reading is the older
@@ -85,6 +103,12 @@ spelling must produce. No new reading, mark, reason, note or dialect field is ad
   misreading. This limit is older than this decision; it is now declared.
 - The name MySQL generates is not derived, so a drop of `t_ibfk_1` is the drop of an
   unknown name, as it is after the twin.
+
+Not a difference from the twin but an older defect of the same scans, declared with them: a
+**named** constraint whose name follows `CONSTRAINT` after a CRLF or CR line break is read
+as before this decision — in a body or an `ALTER TABLE … ADD` as a column named
+`CONSTRAINT` (a `UNIQUE` lands on it), the table proven; at column level the word and the
+name are read into the column's type.
 
 These are listed in `db.sqlddl-drop-index-and-constraint` and `db.sqlddl-dialect-limits`
 and mirrored in `COVERAGE.md`. No entry ID is added.
@@ -111,6 +135,13 @@ and mirrored in `COVERAGE.md`. No entry ID is added.
   change, over every repository `.sql` fixture singly and by directory, plus the negative
   fixtures, under the three dialects: identical. Two positive controls of the form
   differed under every dialect, as they must.
+- **Line endings.** A census of every body × {`ALTER TABLE … ADD`, `ADD`-list
+  continuation, `CREATE TABLE` body, missing comma} × index name {absent, unquoted} ×
+  dialect × {LF, CRLF, CR}, with a line break after `CONSTRAINT` and the whole file
+  converted (504 rows), and a column-level census across the same line endings (162 rows):
+  every CR and CRLF row failed on the first version of this decision, and all pass. The
+  differential was repeated with every fixture, control and negative converted to LF,
+  CRLF and CR: no fixture or negative differs from `e87aea7` under any of them.
 
 ## Correction to ADR 0097
 
