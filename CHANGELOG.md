@@ -15,6 +15,27 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **A foreign key written inline with no column list no longer ends the MCP server.** In
+  every release from `v0.2.5` on, a SQL migration with a column like `pid INT REFERENCES p`
+  — a reference to `p`'s primary key with no referenced column list, in `CREATE TABLE` or
+  `ALTER TABLE … ADD COLUMN`, under any dialect — made the SQL parser panic: `codefit mcp
+  serve` exited and the agent's `codefit-scan-db` or `codefit-scan-all` call was never
+  answered. The same crash happened even WITH a column list when the quoted referenced table
+  name held a hyphen, a space or a non-ASCII letter, as in `pid INT REFERENCES "order-items"(id)`.
+  The inline form is now read exactly as the table-level `FOREIGN KEY (pid) REFERENCES p`
+  is, so the foreign key is in the audited schema and the missing-index item fires on it.
+  Such a quoted name is still read only up to that character, inline and table-level alike
+  (`"order-items"` is read as `order`), and its `CREATE TABLE` is reported as a statement that
+  could not be reduced. The limits of that reading are declared in `db.sqlddl-dialect-limits`
+  (item 17).
+- **A tool whose code panics now answers an error instead of ending the server.** Every
+  registered tool goes through one recovery point: a Go panic while the tool's handler runs is
+  answered as an MCP tool error (`isError: true`) whose text names the tool and says the call audited
+  NOTHING — not a clean result, not a reason to unblock — with the failure and a request to
+  report it; the stack goes to the log on stderr, and the server answers the next call. A
+  fatal runtime error (stack exhaustion, out of memory, concurrent map writes) and a panic in
+  the MCP SDK after the handler returns are not caught and still end the server. The
+  generated skill and `docs/guide/tools.md` say how to treat both. See ADR 0097.
 - **An `ALTER TABLE … DROP COLUMN` in a SQL migration now takes the indexes, keys and
   foreign keys that held the column, as the dialect does, or marks the tables.** The SQL
   parser removed only the column: an index, a unique, a primary key or a foreign key on it
