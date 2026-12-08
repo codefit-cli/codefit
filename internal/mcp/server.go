@@ -189,7 +189,12 @@ var toolEntryProbe func(tool string)
 // an empty finding list after one reads as "clean". The stack goes to the log
 // (stderr under `mcp serve`), never into the answer.
 //
-// It covers the goroutine that runs the handler; no handler starts another.
+// It covers a Go panic raised while the handler runs, on the goroutine that
+// runs it; no handler starts another. It does not cover a fatal runtime error
+// (stack exhaustion, out of memory, concurrent map writes), which no recover
+// catches, nor a panic in the SDK's own code after the handler returns (where
+// it encodes and validates the output): those still end the server (ADR 0097,
+// "Not handled").
 func recoverTool(tool string, err *error) {
 	v := recover()
 	if v == nil {

@@ -2194,7 +2194,9 @@ exists to prevent — so they get their own answer
   - *Limits, the same for both spellings:* the model names no referenced
     column, so the foreign-key type comparison has nothing to compare against —
     a `VARCHAR` column referencing an integer key is not reported as a type
-    mismatch, while a `TEXT` column still yields the text-key item. MySQL
+    mismatch, while a `TEXT` column still yields the text-key item under
+    PostgreSQL and MySQL (SQL Server's type map has no `TEXT`, so there the
+    column's type is unmapped and the item does not fire). MySQL
     documents that it parses and **ignores** an inline `REFERENCES` in a column
     definition (it creates no foreign key and no index), but the reader reads a
     MySQL inline reference, with or without a column list, as a foreign key, so
@@ -2202,6 +2204,18 @@ exists to prevent — so they get their own answer
     Server's `<column> <type> FOREIGN KEY REFERENCES <table>` column constraint
     reads `FOREIGN KEY` into the column's type, which is then unmapped, with or
     without a column list.
+  - *A quoted referenced name the name pattern does not read whole:* a quoted
+    name holding a hyphen, a space or a non-ASCII letter (`"order-items"`,
+    `` `order-items` ``, `[order items]`, `"pä"`) is read **truncated** at that
+    character, inline and table-level alike, with or without a column list,
+    under the three dialects: `pid INT REFERENCES "order-items"(id)` becomes a
+    foreign key to `order` with no referenced column, whether or not a table
+    `order` exists, and the missing-index item names it `(pid -> order)`. The
+    scan is not silent: the `CREATE TABLE` of such a name is not reduced, so
+    that table is not in the model and the note reports one statement affecting
+    an unidentified table that could not be reduced, with its file and line.
+    The table-level form read such a name this way before ADR 0097; the inline
+    form panicked on it, with or without a column list.
 - **Schema-file encoding, and the source-level floor under it (ADR 0044).** [id: db.schema-file-encoding]
   - *What is read.* codefit decodes the three **byte-order-marked** encodings
     before any tokenizer sees a schema file: UTF-8 (`EF BB BF`), UTF-16LE

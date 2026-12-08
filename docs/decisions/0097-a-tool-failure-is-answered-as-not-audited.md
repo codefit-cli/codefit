@@ -18,8 +18,13 @@ the SQL reader panic. `reReferences` matches the column list as an OPTIONAL grou
 `applyColumn` sliced the group's bounds without checking it matched: with no list the
 bounds are `-1`, "slice bounds out of range [:-1]". It happened in `CREATE TABLE` and in
 `ALTER TABLE … ADD COLUMN`, under the three dialects, whatever the referenced table was.
-The table-level `FOREIGN KEY (pid) REFERENCES p` and an inline reference with a column
-list never panicked.
+An inline reference WITH a column list panicked too, through the same slice, when the
+referenced name was quoted and held a character the name pattern `"?[\w".]+"?` does not
+read — a hyphen, a space, a non-ASCII letter (Go's `\w` is ASCII), as in
+`pid INT REFERENCES "order-items"(id)`, `` `order-items`(id) ``, `[order items](id)` or
+`"pä"(id)`: the name group stops at that character, the column-list group is then
+unmatched, and its bounds are `-1` again. The table-level `FOREIGN KEY (pid) REFERENCES …`
+never panicked, with or without a list; it read such a name truncated at that character.
 
 Nothing recovered the panic. codefit's handlers carry no `recover`, and the MCP Go SDK does
 not recover a panic in a tool handler. `codefit mcp serve` exited with code 2 and the
@@ -41,7 +46,12 @@ maps onto the declared table at the end of the replay (ADR 0095) and which the c
 bookkeeping reads as the primary key (ADR 0096). No second shape was added. The census of
 every place in the reader that takes positions from a regular-expression match lives in
 `internal/providers/sqlddl/regex_group_census_test.go`, derived from the source with
-`go/ast`: `applyColumn` was the one unguarded site.
+`go/ast`. It is an inventory, not a guard check: it fails when such a site has no row (or a
+row has no site), and each row carries a verdict written by reading the code. Those
+verdicts found `applyColumn` the one site that sliced an optional group without checking
+that it matched; no test verifies the other verdicts. The quoted-name case is now read the
+way the table-level form already read it — truncated — and not read whole: that would be a
+change to the name pattern, left out of this decision.
 
 **2. One recovery point, at the tool boundary.** Every tool is registered through
 `addTool` (`internal/mcp/server.go`); `addTool` defers `recoverTool` around the handler.
@@ -49,8 +59,9 @@ A recovered call returns an error, which the SDK sends as a tool result with
 `isError: true` and the error's text as its only content. The text names the tool, says
 the call audited NOTHING — no finding, no surface, no `blocked` — and is neither a clean
 result nor a reason to unblock, carries the panic value, and asks for a report. The stack
-goes to `slog` (stderr under `mcp serve`), never into the answer. The server keeps
-running. A test lists the tools the real `NewServer` advertises and fails when one does
+goes to `slog` (stderr under `mcp serve`), never into the answer. After a recovered
+panic the server keeps running. The point catches a Go panic raised while the handler runs
+— nothing more (see "Not handled"). A test lists the tools the real `NewServer` advertises and fails when one does
 not reach the recovery point.
 
 **3. No recovery anywhere else.** The reducer is not wrapped in its own `recover` and a
@@ -75,19 +86,28 @@ the same.
 - A panic in a goroutine a handler starts is not recovered by the handler's `defer`. No
   handler starts one today; one that does must recover in that goroutine and hand the
   failure back.
+- A fatal runtime error is not a panic, and no `recover` catches it: stack exhaustion,
+  running out of memory, concurrent map writes. Each still ends the server, and the call is
+  never answered.
+- A panic in the MCP SDK's own code after the handler returns — where it marshals and
+  validates the output against the tool's schema — happens outside the deferred recovery,
+  and the SDK recovers none itself. It still ends the server.
 - A failure that is not a panic — a handler that returns a wrong result without failing —
   is not caught by any recovery point; that is what the tests are for.
 - The fixed reading has limits of its own, declared in `db.sqlddl-dialect-limits` item 17:
   the model names no referenced column for either spelling, so the foreign-key type
   comparison has nothing to compare against; MySQL parses and ignores an inline
   `REFERENCES`, but the reader models it as a foreign key; SQL Server's
-  `<column> <type> FOREIGN KEY REFERENCES <table>` reads `FOREIGN KEY` into the type.
+  `<column> <type> FOREIGN KEY REFERENCES <table>` reads `FOREIGN KEY` into the type; a
+  quoted referenced name holding a hyphen, a space or a non-ASCII letter is read truncated
+  at that character, inline and table-level alike, and its `CREATE TABLE` is reported as a
+  statement that could not be reduced.
 - Publishing a corrected release is a separate decision.
 
 ## Consequences
 
-- The inline form no longer ends the server, and any later panic inside a tool is
-  answered, not fatal.
+- The inline form no longer ends the server, and a later Go panic raised while a tool's
+  handler runs is answered, not fatal. The failures under "Not handled" still end it.
 - An agent can tell "codefit failed on this call" from "codefit found nothing", in the
   protocol itself (`isError`) and in the text.
 - The test seam `toolEntryProbe` exists in production code, nil there; it is the only way

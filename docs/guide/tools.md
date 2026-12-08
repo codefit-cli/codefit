@@ -102,7 +102,7 @@ rule over the run's security findings, so for the same files they agree:
 
 ## When a tool answers an error
 
-If codefit fails inside a tool call, the call is answered with an MCP tool error
+If codefit's code panics while a tool call runs, the call is answered with an MCP tool error
 (`isError: true`) instead of a result, and the server keeps running for the next call. The
 error's text names the tool, says the call **audited NOTHING** — no finding, no surface, no
 `blocked` — carries the internal failure, and asks for a report; the stack trace goes to
@@ -111,7 +111,13 @@ codefit's log on stderr, not into the answer.
 Treat what that call was asked to audit as **not audited**: it is not a clean result and not a
 reason to consider a change unblocked. Report it at
 <https://github.com/codefit-cli/codefit/issues> with the input that triggered it. Every
-registered tool answers this way ([ADR 0097](../decisions/0097-a-tool-failure-is-answered-as-not-audited.md)).
+registered tool answers a panic this way ([ADR 0097](../decisions/0097-a-tool-failure-is-answered-as-not-audited.md)).
+
+Not every failure can be answered. A fatal runtime error — stack exhaustion, running out of
+memory, concurrent map writes — is not a panic and no recovery catches it, and a panic in the
+MCP SDK's own code after the tool's handler returns is outside the recovery point: either still
+ends the server, and the call gets no answer. Treat a call that was never answered the same
+way: **not audited**.
 
 ## Reopened surface
 

@@ -22,10 +22,12 @@ import (
 // Before ADR 0097 a panic inside a tool handler was recovered by nobody — not by
 // codefit, not by the MCP SDK — so `codefit mcp serve` ended and the agent's
 // call was never answered. Every registered tool now goes through ONE recovery
-// point (addTool). A tool that fails inside is answered with an MCP tool error
+// point (addTool). A Go panic while a tool's handler runs is answered with an MCP tool error
 // (isError: true) that names the tool, says this call audited NOTHING and is not
 // a clean result, carries the panic value and asks for a report; the stack goes
-// to the log, never into the result; and the server answers the next call.
+// to the log, never into the result; and the server answers the next call. A
+// fatal runtime error and a panic in the SDK after the handler returns are not
+// caught (ADR 0097, "Not handled"); nothing here claims they are.
 //
 // These tests drive the REAL server (mcp.NewServer) through a real MCP client
 // over the SDK's in-memory transport — the same Server.Run path stdio uses. The

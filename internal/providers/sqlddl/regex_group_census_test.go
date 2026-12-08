@@ -20,7 +20,7 @@ import (
 // are -1. This census lists every place in the reader's production code that
 // takes positions from a regular-expression match — every Find…Index call, and
 // every call of firstTopLevelMatch, which hands such a slice to its caller — with
-// the verdict that says why it cannot do that:
+// a verdict, written by reading the code, that says why it cannot do that:
 //
 //   - whole match: only the match's own bounds (m[0], m[1]) are read, which a
 //     non-nil match always has.
@@ -33,6 +33,9 @@ import (
 // The list is NOT written by hand from memory: it is derived from the package's
 // own source with go/ast, and the test fails when a site exists that has no row
 // (a new site must be judged here) or a row names a site that no longer exists.
+// It is an INVENTORY, not a guard check: what the test proves is that every site
+// has a row, not that the row's verdict is right. The verdicts are claims from
+// reading; a wrong one passes here.
 //
 // The string forms (FindStringSubmatch and kin) cannot panic on a missing group
 // the same way — an unmatched group is an empty string — unless that empty

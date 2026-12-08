@@ -26,7 +26,9 @@ import (
 // level with no column list, `FOREIGN KEY (pid) REFERENCES p` — the same
 // foreign key in the model, the same findings, the same surface, the same note.
 // The missing-index item fires on the referencing column. The text-key item
-// fires when the referencing column is TEXT; the comparison of the two types
+// fires when the referencing column is TEXT under PostgreSQL and MySQL (SQL
+// Server's type map has no TEXT, so there the column's type is unmapped and the
+// item does not fire, for both forms); the comparison of the two types
 // needs the referenced column, which a reference with no column list does not
 // name in the model — the same for both forms, declared in the coverage
 // manifest, and pinned here so it cannot change silently.
@@ -187,5 +189,31 @@ func TestInlineReferences_AuditedAsTheTableLevelForm(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A quoted referenced name holding a character the reader's name pattern does
+// not read (a hyphen, a space, a non-ASCII letter) is read TRUNCATED at that
+// character, inline and table-level alike, with or without a column list — a
+// declared limit (db.sqlddl-dialect-limits; the model reading is pinned in
+// internal/providers/sqlddl). What the agent reads, pinned here so a fix is a
+// visible change: the missing-index item names the truncated table, and the
+// scan is not silent — the note reports the CREATE TABLE of the quoted name as
+// one statement that could not be reduced, at its file and line.
+func TestInlineReferences_QuotedNameReadTruncatedIsReportedAsAnUnreducedStatement(t *testing.T) {
+	for _, key := range []string{"pg", "my", "ts"} {
+		name := map[string]string{"pg": `"order-items"`, "my": "`order-items`", "ts": "[order items]"}[key]
+		t.Run(key, func(t *testing.T) {
+			r := refAudit(t, sensorDialect(key), "CREATE TABLE "+name+" (id INT PRIMARY KEY);\n"+
+				"CREATE TABLE c (id INT PRIMARY KEY, pid INT REFERENCES "+name+"(id));\n")
+			fkNoIndex := surfaceOfCategory(r, surface.CategoryDBFKNoIndex)
+			if len(fkNoIndex) != 1 || !strings.Contains(fkNoIndex[0].ReasonToReview, "(pid -> order)") {
+				t.Fatalf("db-fk-no-index items = %+v, want one naming (pid -> order)", fkNoIndex)
+			}
+			const wantNote = "1 statement(s) affecting an unidentified table could not be reduced (migrations/V1__init.sql:1)."
+			if !strings.HasPrefix(r.Note, wantNote) {
+				t.Fatalf("note = %q, want it to start with %q", r.Note, wantNote)
+			}
+		})
 	}
 }

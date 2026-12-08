@@ -495,6 +495,66 @@ func parseSourcesNoPanic(t *testing.T, path, src string) (s *db.Schema) {
 	return parseSources(t, [2]string{path, src})
 }
 
+// A QUOTED REFERENCED NAME THE NAME PATTERN DOES NOT READ WHOLE — a declared
+// limit (db.sqlddl-dialect-limits), pinned here so a fix is a visible change.
+//
+// reReferences reads the referenced name as `"?[\w".]+"?`, and Go's \w is ASCII
+// letters, digits and underscore. A quoted name holding a hyphen, a space or a
+// non-ASCII letter is therefore read only up to that character, and the column
+// list that follows is not reached. Before ADR 0097 the inline form PANICKED on
+// it even WITH a column list (the list group was unmatched and its bounds were
+// sliced); the table-level form did not panic and already read the truncated
+// name. Today both forms, with and without a column list, in the three
+// dialects' quoting, are read the same truncated way and nothing panics:
+//
+//   - the foreign key points at the truncated name ("order-items" and
+//     "order items" become order, "pä" becomes p), with no referenced column,
+//     whether or not a table by that name exists;
+//   - the CREATE TABLE of the quoted name is not reduced: that table is not in
+//     the model and the schema keeps one unreduced statement, which the sensor
+//     reports as a note (pinned in internal/sensors/db).
+//
+// Reading such names whole is a change to the name pattern, out of scope here.
+func TestInlineReferences_QuotedNameOutsideTheNamePatternIsReadTruncated(t *testing.T) {
+	for _, n := range []struct{ name, char, wantFK string }{
+		{"order-items", "a hyphen", "fk=pid>order."},
+		{"order items", "a space", "fk=pid>order."},
+		{"pä", "a non-ASCII letter", "fk=pid>p."},
+	} {
+		for _, list := range []string{"", "(id)"} {
+			for _, form := range []string{"inline", "table-level"} {
+				for _, key := range []string{"pg", "my", "ts"} {
+					ref := quoted(key, n.name) + list
+					col := "pid INT REFERENCES " + ref
+					if form == "table-level" {
+						col = "pid INT, FOREIGN KEY (pid) REFERENCES " + ref
+					}
+					src := "CREATE TABLE " + quoted(key, n.name) + " (id INT PRIMARY KEY);\n" +
+						"CREATE TABLE c (id INT PRIMARY KEY, " + col + ");\n"
+					label := fmt.Sprintf("%s/list=%q/%s/%s", n.char, list, form, key)
+					t.Run(label, func(t *testing.T) {
+						s := parseNoPanic(t, refDialect(key), src)
+						want := "cols=id,pid pk=id idx= " + n.wantFK + " proven"
+						if got := fingerprint(colTable(s, "c")); got != want {
+							t.Errorf("c = %s, want %s (the declared truncated reading of a quoted name with %s)", got, want, n.char)
+						}
+						if len(s.Tables) != 1 {
+							var names []string
+							for _, tb := range s.Tables {
+								names = append(names, tb.Name)
+							}
+							t.Errorf("tables = %v, want only c: the CREATE TABLE of the quoted name is not reduced", names)
+						}
+						if len(s.Unreduced) != 1 {
+							t.Errorf("schema unreduced = %d, want 1: the CREATE TABLE of the quoted name", len(s.Unreduced))
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
 // SQL Server's `<column> <type> FOREIGN KEY REFERENCES <table>` column
 // constraint: the dialect's modifier vocabulary has no FOREIGN, so the keyword
 // pair is read into the column's type and the type is unmapped. That was so
