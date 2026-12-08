@@ -1899,10 +1899,13 @@ exists to prevent — so they get their own answer
   `FOREIGN KEY (…)` is not a column-constraint form at all (T-SQL's inline
   `FOREIGN KEY REFERENCES t (c)` always puts a table name before the paren), so
   `<column definition> <head> (` has exactly **one** legal reading. Heads
-  recovered, each also with a `CONSTRAINT <name>` preamble:
+  recovered, each also with a `CONSTRAINT <name>` preamble or a bare
+  `CONSTRAINT` with no name (ADR 0098):
   `PRIMARY KEY [CLUSTERED|NONCLUSTERED] (…)`,
   `UNIQUE [CLUSTERED|NONCLUSTERED] (…)`, `UNIQUE KEY|INDEX [name] (…)`,
-  `FOREIGN KEY [name] (…)`. The host column is **not demoted** — nothing was
+  `FOREIGN KEY [name] (…)`, where that index name must be **unquoted**: after a
+  quoted one the item is not cut and its uniqueness or foreign key lands on the
+  preceding column. The host column is **not demoted** — nothing was
   dropped — and a residual whose column list cannot actually be read still falls
   to the pre-existing `MarkUnproven` floor. **Measured** over 29 corpora (the
   26-corpus external survey ADR 0041 used, which already includes verbatim copies
@@ -2211,9 +2214,12 @@ exists to prevent — so they get their own answer
     under the three dialects: `pid INT REFERENCES "order-items"(id)` becomes a
     foreign key to `order` with no referenced column, whether or not a table
     `order` exists, and the missing-index item names it `(pid -> order)`. The
-    scan is not silent: the `CREATE TABLE` of such a name is not reduced, so
-    that table is not in the model and the note reports one statement affecting
-    an unidentified table that could not be reduced, with its file and line.
+    scan reports it **only when the `CREATE TABLE` of such a name is among the
+    scanned files**: that statement is not reduced, so the table is not in the
+    model and the note reports one statement affecting an unidentified table
+    that could not be reduced, with its file and line. When the migrations only
+    reference such a table, the foreign key to the shortened name is produced
+    and **nothing is reported**.
     The table-level form read such a name this way before ADR 0097; the inline
     form panicked on it, with or without a column list.
 - **Schema-file encoding, and the source-level floor under it (ADR 0044).** [id: db.schema-file-encoding]
@@ -2502,20 +2508,31 @@ exists to prevent — so they get their own answer
     PostgreSQL, MySQL or T-SQL auto-generated names; resolving MySQL's
     `ALTER TABLE` drop forms by name; treating an `IF EXISTS` drop of an unknown
     name as harmless when the table holds an unnamed constraint; a MySQL or
-    MariaDB constraint written with **no name after `CONSTRAINT`** is still not
-    reduced as the constraint it is, as before this change: on
-    `ALTER TABLE … ADD`, `CONSTRAINT UNIQUE KEY|INDEX (…)`,
-    `CONSTRAINT PRIMARY KEY (…)` and `CONSTRAINT FOREIGN KEY (…) REFERENCES …`
-    become a plain index on their columns, so the uniqueness, the primary key or
-    the foreign key they declare is lost, and `CONSTRAINT UNIQUE (…)` or
-    `CONSTRAINT CHECK (…)` marks the table with the
-    statement-could-not-be-reduced reason (in a `CREATE TABLE` body the item is
-    cut at its kind keyword, its `UNIQUE`, `PRIMARY KEY` or `FOREIGN KEY` is kept
-    without a name and the table is marked the same way); the reader records no
-    name for such a constraint, not even the keyword, and remembers that the
-    table holds one, so on that table any `DROP` of an index or a constraint
-    that does not resolve exactly, `IF EXISTS` included, marks it not proven
-    instead of counting as naming nothing; a named
+    MariaDB constraint written with **no name after `CONSTRAINT`** (an unquoted
+    `PRIMARY`, `UNIQUE`, `FOREIGN` or `CHECK` right after the word; at column
+    level also `REFERENCES`, `NOT`, `NULL` or `DEFAULT`) is read **exactly as the
+    same statement without the word `CONSTRAINT`** (ADR 0098), on
+    `ALTER TABLE … ADD`, in a `CREATE TABLE` body (missing-comma recovery
+    included) and at column level, under every configured dialect, since the
+    form is not checked against the dialect: `CONSTRAINT UNIQUE KEY (c)`,
+    `CONSTRAINT PRIMARY KEY (id)` and
+    `CONSTRAINT FOREIGN KEY (c) REFERENCES p (id)` keep the uniqueness, key or
+    foreign key they declare, no name is recorded for the constraint, the names
+    already recorded for the table are kept, and a later drop resolves as it
+    does against that bare statement; a quoted keyword (`` `UNIQUE` ``,
+    `[CHECK]`) or a name that only starts with one (`uniqueness`, `foreign_x`)
+    stays the constraint's name; what still does **not** read as its bare twin:
+    a malformed `CONSTRAINT PRIMARY` or `CONSTRAINT FOREIGN` with no `KEY` marks
+    the table with the statement-could-not-be-reduced reason, as before, where
+    its twin would read a column named `primary` or `foreign`; a column-level
+    `c INT CONSTRAINT FOREIGN KEY REFERENCES p (id)` keeps the column's type
+    `INT` where its twin, SQL Server's inline `FOREIGN KEY REFERENCES` form,
+    reads `FOREIGN KEY` into the type, unmapped (both keep the foreign key), and
+    the same type difference appears on the column before a `CREATE TABLE` body
+    item glued by a missing comma whose `FOREIGN KEY` carries a quoted index
+    name; the name MySQL generates for such a constraint (`t_ibfk_1`,
+    `t_chk_1`) is not derived, so a drop by that name is read as the drop of an
+    unknown name; a named
     `NOT NULL` constraint dropped by name leaves the column's nullability as it
     was (no rule reads it); T-SQL's `ALTER TABLE … ADD CONSTRAINT <name> DEFAULT
     … FOR <column>` is not reduced (as before), so a later drop of that name
