@@ -431,6 +431,39 @@ func TestNamelessConstraint_MalformedBodyItemMarks(t *testing.T) {
 	}
 }
 
+// TestNamelessConstraint_KindKeywordAwayFromKEYMarksInTheBody pins the one
+// declared difference the malformed item has a wider shape for: in a CREATE
+// TABLE body, PRIMARY or FOREIGN separated from KEY by a tab, two or more
+// spaces or a line break. The nameless spelling marks the table as a statement
+// that could not be reduced, as `CONSTRAINT PRIMARY` with no KEY does; its
+// bare twin reads a column named after the reserved word, the key lost and the
+// table proven — a defect of the bare reading older than ADR 0098, not changed
+// here. The twin's reading is pinned too, so this row fails when it is fixed.
+func TestNamelessConstraint_KindKeywordAwayFromKEYMarksInTheBody(t *testing.T) {
+	for _, sep := range []string{"\t", "  ", "\n", "\r\n"} {
+		for _, body := range []struct{ kw, rest, twinShape string }{
+			{"PRIMARY", "KEY (id)", "cols=id,c,PRIMARY pk= idx= fk= proven"},
+			{"FOREIGN", "KEY (c) REFERENCES p (id)", "cols=id,c,FOREIGN pk= idx= fk=FOREIGN>p.id proven"},
+		} {
+			for _, key := range []string{"pg", "my", "ts"} {
+				t.Run(fmt.Sprintf("%s%qKEY/%s", body.kw, sep, key), func(t *testing.T) {
+					place := func(item string) string {
+						return "CREATE TABLE p (id INT PRIMARY KEY);\nCREATE TABLE t (id INT, c INT, " + item + ");\n"
+					}
+					item := body.kw + sep + body.rest
+					tb := modelTable(t, refAudit(t, sensorDialect(key), place("CONSTRAINT "+item)), "t")
+					if got := colShape(tb); got != "cols=id,c pk= idx= fk= unproven" || !strings.Contains(tb.Note, string(coredb.ReasonUnreducedTableStatement)) {
+						t.Errorf("nameless: t = %s note=%q, want cols=id,c and marked as a statement that could not be reduced", got, tb.Note)
+					}
+					if got := colShape(modelTable(t, refAudit(t, sensorDialect(key), place(item)), "t")); got != body.twinShape {
+						t.Errorf("the bare twin: t = %s, want %s (its own older reading)", got, body.twinShape)
+					}
+				})
+			}
+		}
+	}
+}
+
 // namelessColumnForms are what the column reader accepts after a bare
 // CONSTRAINT, each with its bare twin; kw is the keyword that is never a name.
 //
@@ -590,6 +623,28 @@ func TestNamelessConstraint_NegativeFixturesAreNotRead(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a named constraint after a carriage return is not read as nameless", func(t *testing.T) {
+		// The line-ending fix recognizes ONLY the nameless form across a
+		// carriage return. A named constraint written `CONSTRAINT\r\n  name …`
+		// keeps the reading it had before — in the body and on ALTER TABLE
+		// ADD alike, a column named CONSTRAINT holding the unique, the table
+		// proven — so its name is never taken for a kind keyword. That reading
+		// is a defect older than ADR 0098, pinned here so a change to it is a
+		// decision, not a side effect.
+		for _, eol := range []string{"\r\n", "\r"} {
+			for _, key := range []string{"pg", "my", "ts"} {
+				d := sensorDialect(key)
+				const read = "cols=id,c,CONSTRAINT pk=id idx=u:CONSTRAINT fk= proven"
+				const want = read + " | " + read
+				body := strings.ReplaceAll("CREATE TABLE t (id INT PRIMARY KEY, c INT, CONSTRAINT\n  t_uq UNIQUE (c));\n", "\n", eol)
+				alter := strings.ReplaceAll("CREATE TABLE t (id INT PRIMARY KEY, c INT);\nALTER TABLE t ADD CONSTRAINT\n  t_uq UNIQUE (c);\n", "\n", eol)
+				got := colShape(modelTable(t, refAudit(t, d, body), "t")) + " | " + colShape(modelTable(t, refAudit(t, d, alter), "t"))
+				if got != want {
+					t.Errorf("%s %q: t = %s, want %s", key, eol, got, want)
+				}
+			}
+		}
+	})
 	t.Run("pg/column level: generated is a name, not a keyword", func(t *testing.T) {
 		// GENERATED is not a reserved word in PostgreSQL, so it is a legal
 		// constraint name there and is deliberately not in the keyword set.
