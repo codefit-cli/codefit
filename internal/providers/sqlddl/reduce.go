@@ -1350,6 +1350,18 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 	kw := leadingKeyword(item)
 	switch {
 	case kw == "CONSTRAINT":
+		if bare, ok := namelessConstraintBody(item); ok {
+			// `CONSTRAINT <kind> …` with no name (MySQL, MariaDB): read as the
+			// same item without the word CONSTRAINT, its bare twin (ADR 0098).
+			// The twin's own dispatch, the case below, sends PRIMARY KEY,
+			// UNIQUE, FOREIGN KEY and CHECK here unnamed. A PRIMARY or FOREIGN
+			// with no KEY after it is the one shape where it does not: it reads
+			// a column named after the reserved word. The nameless spelling is
+			// not read as that column — it falls to applyTableConstraint's
+			// MarkUnproven floor, as it did before ADR 0098.
+			b.applyTableConstraint(t, bare, ident{}, pos)
+			return
+		}
 		b.applyConstraintItem(t, item, pos)
 	case strings.HasPrefix(up, "PRIMARY KEY"), strings.HasPrefix(up, "UNIQUE"),
 		strings.HasPrefix(up, "FOREIGN KEY"), strings.HasPrefix(up, "CHECK"),
@@ -1427,10 +1439,25 @@ func cutMissingComma(item string) (host, residual string, cut int, ok bool) {
 
 // constraintPreambleStart returns the offset of the `CONSTRAINT <name>` preamble
 // immediately preceding off, or off when the two tokens before off are not one.
+//
+// The name may be absent (MySQL, MariaDB: `CONSTRAINT UNIQUE KEY (c)`): an
+// unquoted CONSTRAINT directly before the head is the preamble too, so the
+// nameless item `CONSTRAINT FOREIGN KEY (c) REFERENCES …` is not cut at its
+// own kind keyword — which left a bare CONSTRAINT behind that marked the table
+// — and `b INT CONSTRAINT PRIMARY KEY (a, b)` is cut before CONSTRAINT, exactly
+// where its bare twin `b INT PRIMARY KEY (a, b)` is cut (ADR 0098). A head is
+// always an unquoted keyword, and a quoted "CONSTRAINT" keeps its quote here,
+// so this never reads a quoted name.
 func constraintPreambleStart(item string, off int) int {
 	head := strings.TrimRight(item[:off], " \t\r\n")
 	nameStart := strings.LastIndexAny(head, " \t\r\n") + 1
-	if nameStart == 0 || nameStart == len(head) {
+	if nameStart == len(head) {
+		return off
+	}
+	if strings.EqualFold(head[nameStart:], "CONSTRAINT") {
+		return nameStart
+	}
+	if nameStart == 0 {
 		return off
 	}
 	rest := strings.TrimRight(head[:nameStart-1], " \t\r\n")
@@ -2041,6 +2068,11 @@ func (b *builder) applyAlterAdd(t *db.Table, item string, pos db.Pos) bool {
 	kw := leadingKeyword(item)
 	switch {
 	case kw == "CONSTRAINT":
+		if bare, ok := namelessConstraintBody(item); ok {
+			// `ADD CONSTRAINT <kind> …` with no name: its bare twin `ADD
+			// <kind> …` (ADR 0098).
+			return b.applyAlterAdd(t, bare, pos)
+		}
 		b.applyConstraintItem(t, item, pos)
 	case kw == "PRIMARY" || kw == "UNIQUE" || kw == "FOREIGN" || kw == "CHECK" || kw == "EXCLUDE":
 		b.applyTableConstraint(t, item, ident{}, pos)
