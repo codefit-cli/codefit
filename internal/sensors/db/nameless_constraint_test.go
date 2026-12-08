@@ -618,3 +618,119 @@ func TestNamelessConstraint_NegativeFixturesAreNotRead(t *testing.T) {
 		}
 	})
 }
+
+// namelessLineEndings are the line breaks a migration file can carry. The
+// whole file is converted, so every statement — not only the break after
+// CONSTRAINT — is written with them.
+var namelessLineEndings = map[string]string{"LF": "\n", "CRLF": "\r\n", "CR": "\r"}
+
+// namelessLineEndingContexts are namelessContexts plus the one context whose
+// dispatch reads the item's leading keyword a second time: a continuation item
+// of an ALTER TABLE … ADD list.
+func namelessLineEndingContexts() map[string]func(item string) string {
+	out := map[string]func(item string) string{
+		"ALTER TABLE ADD list continuation": func(item string) string {
+			return namelessParents + "CREATE TABLE t (id INT, c INT, d INT);\nCREATE INDEX t_d_ix ON t (d);\nALTER TABLE t ADD e INT, " + item + ";\n"
+		},
+	}
+	for name, place := range namelessContexts {
+		out[name] = place
+	}
+	return out
+}
+
+// TestNamelessConstraint_LineEndingsAreReadAsTheBareTwin is the census across
+// line endings: every body × {ALTER TABLE ADD, ADD list continuation, CREATE
+// TABLE body, missing comma} × index name {absent, unquoted} × dialect × {LF,
+// CRLF, CR}, with a line
+// break between CONSTRAINT and the kind keyword and the whole file converted.
+// The bare twin carries the same line break right after its item, so the
+// item starts on the same line in both spellings (an item's position is the
+// line it starts on) and every later statement keeps its line. The nameless spelling must produce
+// the bare twin's digest, and the bare twin must hold what its body declares,
+// proven.
+//
+// What it guards: the reader's leading-keyword scan breaks on a space, a tab, a
+// line feed or '(' but not on a carriage return, so a CONSTRAINT followed by
+// "\r\n" or "\r" is read as the word "CONSTRAINT\r". Before the nameless
+// spelling was recognized across that break, the body item was read as a
+// column named CONSTRAINT — the key or the foreign key lost, the table proven,
+// DB-050 firing — and the ALTER item the same way. LF is the control: it read
+// as the twin already.
+//
+// A quoted index name is left out: after a missing comma the twin itself is
+// misread with it (namelessTwinMisread), on any line ending.
+func TestNamelessConstraint_LineEndingsAreReadAsTheBareTwin(t *testing.T) {
+	for _, body := range namelessBodies {
+		for ctxName, place := range namelessLineEndingContexts() {
+			for _, key := range []string{"pg", "my", "ts"} {
+				for nameKind, ixName := range namelessIndexNames(key, strings.Contains(body.tmpl, "{N}")) {
+					if nameKind == "quoted index name" {
+						continue
+					}
+					for eolName, eol := range namelessLineEndings {
+						bare := strings.Replace(body.tmpl, "{N}", ixName, 1)
+						t.Run(body.name+"/"+ctxName+"/"+key+"/"+nameKind+"/"+eolName, func(t *testing.T) {
+							t.Parallel()
+							convert := func(sql string) string { return strings.ReplaceAll(sql, "\n", eol) }
+							twin := refAudit(t, sensorDialect(key), convert(place(bare+"\n")))
+							if problem := namelessBodyProblem(body, twin); problem != "" {
+								t.Fatalf("the bare twin: %s", problem)
+							}
+							got := namelessDigest(t, refAudit(t, sensorDialect(key), convert(place("CONSTRAINT\n  "+bare))))
+							if want := namelessDigest(t, twin); got != want {
+								t.Errorf("audited differently from the bare twin: %s", namelessDiff(got, want))
+							}
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestNamelessConstraint_ColumnLevelLineEndingsAreReadAsTheBareTwin is the
+// column-level census across line endings: every column form × {CREATE TABLE
+// body, ALTER TABLE ADD COLUMN} × dialect × {LF, CRLF, CR}, with a line break
+// between CONSTRAINT and the keyword and the whole file converted. The twin
+// carries the same line break right after its definition, so every statement
+// keeps its line. Both a later drop of the keyword as a name and no drop.
+func TestNamelessConstraint_ColumnLevelLineEndingsAreReadAsTheBareTwin(t *testing.T) {
+	addColumn := map[string]string{"pg": "ADD COLUMN", "my": "ADD COLUMN", "ts": "ADD"}
+	for _, form := range namelessColumnForms {
+		for _, key := range []string{"pg", "my", "ts"} {
+			for ctxName, place := range map[string]func(def string) string{
+				"CREATE TABLE body": func(def string) string {
+					return "CREATE TABLE p (id INT PRIMARY KEY);\nCREATE TABLE t (id INT, d INT, " + def + ");\n"
+				},
+				"ALTER TABLE ADD COLUMN": func(def string) string {
+					return "CREATE TABLE p (id INT PRIMARY KEY);\nCREATE TABLE t (id INT, d INT);\nALTER TABLE t " + addColumn[key] + " " + def + ";\n"
+				},
+			} {
+				for eolName, eol := range namelessLineEndings {
+					t.Run(strings.ReplaceAll(form.def, "{C}", "")+"/"+ctxName+"/"+key+"/"+eolName, func(t *testing.T) {
+						t.Parallel()
+						convert := func(sql string) string { return strings.ReplaceAll(sql, "\n", eol) }
+						nameless := place(strings.Replace(form.def, "{C}", "CONSTRAINT\n  ", 1))
+						bare := place(strings.Replace(form.def, "{C}", "", 1) + "\n")
+						for dropName, drop := range map[string]string{
+							"no drop":                        "",
+							"DROP CONSTRAINT of the keyword": "ALTER TABLE t DROP CONSTRAINT " + namelessQuote(key, form.kw) + ";\n",
+						} {
+							want := namelessDigest(t, refAudit(t, sensorDialect(key), convert(bare+drop)))
+							if form.typeDivergence {
+								if strings.Count(want, namelessTwinType) != 1 {
+									t.Fatalf("%s: the twin no longer reads c's type as %s: drop typeDivergence from this row", dropName, namelessTwinType)
+								}
+								want = strings.Replace(want, namelessTwinType, namelessOwnType, 1)
+							}
+							if got := namelessDigest(t, refAudit(t, sensorDialect(key), convert(nameless+drop))); got != want {
+								t.Errorf("%s: audited differently from the bare twin: %s", dropName, namelessDiff(got, want))
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}

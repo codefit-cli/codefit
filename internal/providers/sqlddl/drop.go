@@ -214,26 +214,63 @@ var columnConstraintKindKeywords = func() map[string]bool {
 	return out
 }()
 
-// namelessConstraintBody reports whether item — already known to lead with the
-// CONSTRAINT keyword — is the symbol-less form `CONSTRAINT <kind> …`, and
+// afterConstraintWord reports whether s, past leading whitespace, starts with
+// the word CONSTRAINT followed by whitespace of any kind, a carriage return
+// included, and returns what follows it, trimmed. The leading-keyword scans of
+// this package (leadingKeyword, firstToken) break on a space, a tab, a line
+// feed or '(' but not on a carriage return: in a file with CRLF or CR line
+// endings, `CONSTRAINT\r\n  PRIMARY KEY (id)` leads with the word
+// "CONSTRAINT\r" for them, which nothing matches. The nameless form is
+// recognized through this check instead, so its line break does not decide
+// how it is read (ADR 0098).
+func afterConstraintWord(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	const word = "CONSTRAINT"
+	if len(s) <= len(word) || !strings.EqualFold(s[:len(word)], word) {
+		return "", false
+	}
+	switch s[len(word)] {
+	case ' ', '\t', '\n', '\r':
+		return strings.TrimSpace(s[len(word):]), true
+	}
+	return "", false
+}
+
+// leadingNamelessConstraint reports whether item is the table-level nameless
+// form `CONSTRAINT <kind> …`, whatever whitespace separates the two words, and
 // returns its bare twin: the item from the kind keyword on, the same text
 // without the word CONSTRAINT. The callers reduce the bare twin as they reduce
 // it when it is written that way, so the nameless form gets the bare form's
 // model, marks, census and recorded names by construction (ADR 0098). The one
 // exception is a malformed CREATE TABLE body item, PRIMARY or FOREIGN with no
 // KEY after it, which marks instead of becoming a column (see applyTableItem).
-func namelessConstraintBody(item string) (string, bool) {
-	rest := strings.TrimSpace(strings.TrimSpace(item)[len("CONSTRAINT"):])
-	if !constraintKindKeywords[strings.ToUpper(rawTokenAt(rest, 0))] {
+//
+// The dispatchers call it BEFORE they switch on leadingKeyword (see
+// afterConstraintWord). Only the nameless form is recognized here; every other
+// item, a named constraint after a carriage return included, still goes
+// through the dispatch it went through before.
+func leadingNamelessConstraint(item string) (string, bool) {
+	rest, ok := afterConstraintWord(item)
+	if !ok || !constraintKindKeywords[strings.ToUpper(rawTokenAt(rest, 0))] {
 		return "", false
 	}
 	return rest, true
 }
 
+// startsNamelessColumnConstraint reports whether s is the column-level
+// nameless form `CONSTRAINT <keyword> …`, whatever whitespace separates the
+// two words. splitTypeAndMods ends a column's type there, as it ends the bare
+// twin's type at the keyword; without it the word "CONSTRAINT\r" was read
+// into the type.
+func startsNamelessColumnConstraint(s string) bool {
+	rest, ok := afterConstraintWord(s)
+	return ok && columnConstraintKindKeywords[strings.ToUpper(rawTokenAt(rest, 0))]
+}
+
 // constraintName splits a named "CONSTRAINT <name> <body>" item into its
 // normalized name and its body. The body is exactly what stripConstraintName
 // returns. The symbol-less form never reaches it: its callers route that form
-// to its bare twin first (namelessConstraintBody).
+// to its bare twin first (leadingNamelessConstraint).
 func constraintName(item string) (name ident, body string) {
 	rest := strings.TrimSpace(strings.TrimSpace(item)[len("CONSTRAINT"):])
 	return parseIdent(rawTokenAt(rest, 0)), stripConstraintName(item)
