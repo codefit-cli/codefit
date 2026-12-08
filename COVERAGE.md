@@ -2181,6 +2181,27 @@ exists to prevent — so they get their own answer
     schema gate and the 3NF suppression still read a marked table's foreign
     keys. (What `DROP COLUMN` does to the indexes, keys and foreign keys that
     contain the column is `db.sqlddl-drop-index-and-constraint`, ADR 0096.)
+
+  (17) **Inline `REFERENCES` with no column list (ADR 0097).** A column
+  constraint `REFERENCES <table>` written with no referenced column list —
+  which PostgreSQL and SQL Server read as a reference to the referenced table's
+  primary key — is read exactly as the table-level
+  `FOREIGN KEY (<column>) REFERENCES <table>` with no list: one foreign key
+  whose referenced table is mapped onto its declaration at the end of the
+  replay and whose referenced column list stays empty, in `CREATE TABLE` and in
+  `ALTER TABLE … ADD COLUMN`; a `DROP COLUMN` of the referenced key column
+  reaches it as the primary key (ADR 0096).
+  - *Limits, the same for both spellings:* the model names no referenced
+    column, so the foreign-key type comparison has nothing to compare against —
+    a `VARCHAR` column referencing an integer key is not reported as a type
+    mismatch, while a `TEXT` column still yields the text-key item. MySQL
+    documents that it parses and **ignores** an inline `REFERENCES` in a column
+    definition (it creates no foreign key and no index), but the reader reads a
+    MySQL inline reference, with or without a column list, as a foreign key, so
+    under MySQL the model can hold a foreign key the server never created. SQL
+    Server's `<column> <type> FOREIGN KEY REFERENCES <table>` column constraint
+    reads `FOREIGN KEY` into the column's type, which is then unmapped, with or
+    without a column list.
 - **Schema-file encoding, and the source-level floor under it (ADR 0044).** [id: db.schema-file-encoding]
   - *What is read.* codefit decodes the three **byte-order-marked** encodings
     before any tokenizer sees a schema file: UTF-8 (`EF BB BF`), UTF-16LE

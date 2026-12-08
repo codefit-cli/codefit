@@ -14,6 +14,7 @@ import (
 
 	"github.com/codefit-cli/codefit/internal/core/surface"
 	"github.com/codefit-cli/codefit/internal/mcp"
+	"github.com/codefit-cli/codefit/internal/scaffold"
 )
 
 // THE SAFETY NET (S13 points 3, 4 and 6; ADR 0097).
@@ -299,5 +300,23 @@ func TestToolRecovery_InlineReferenceWithNoColumnListIsAnswered(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("codefit-scan-all db-fk-no-index items = %d, want 1", n)
+	}
+}
+
+// The skill is the first thing an agent reads: it must say how to read the
+// recovery point's answer, in the words the answer itself uses, for a project
+// whose language is detected and for one whose language is not.
+func TestToolRecovery_TheSkillTeachesHowToReadTheError(t *testing.T) {
+	for _, info := range []scaffold.ProjectInfo{{Name: "x", Language: "typescript"}, {Name: "x", Language: "go"}, {Name: "x"}} {
+		skill, err := scaffold.RenderSkill(info)
+		if err != nil {
+			t.Fatalf("RenderSkill(%q): %v", info.Language, err)
+		}
+		body := string(skill)
+		for _, want := range []string{"## When a tool answers an error", "`isError: true`", "audited NOTHING", "NOT audited", "never clean, never unblocked"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("language %q: the skill does not say %q", info.Language, want)
+			}
+		}
 	}
 }

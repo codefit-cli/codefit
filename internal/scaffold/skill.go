@@ -417,7 +417,13 @@ lockfile versions. It resolves no language provider either, so it works here too
 Name which dimensions were measured and which were not. The honest summary for this
 project is "codefit audited the schema; it scanned no code, because it resolves no
 provider for this language" — never a bare "codefit found no issues".
-{{end}}`))
+{{end}}
+## When a tool answers an error
+A codefit tool that fails inside answers a tool error (` + "`isError: true`" + `) whose text names the
+tool and says the call audited NOTHING. Treat what that call was asked to audit as NOT audited:
+never clean, never unblocked. Tell the human the call failed, quote the error, and ask them to
+report it. The server keeps running, so your other calls still work.
+`))
 
 // RenderSkill renders codefit's SKILL.md for the detected project, baking in the
 // language so the example commands are exact. The DERIVED slot (surface

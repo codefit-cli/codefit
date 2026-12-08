@@ -100,6 +100,19 @@ rule over the run's security findings, so for the same files they agree:
 - codefit **informs**; it has no power over your git. Whether `blocked` stops a commit is
   your policy, not codefit's.
 
+## When a tool answers an error
+
+If codefit fails inside a tool call, the call is answered with an MCP tool error
+(`isError: true`) instead of a result, and the server keeps running for the next call. The
+error's text names the tool, says the call **audited NOTHING** — no finding, no surface, no
+`blocked` — carries the internal failure, and asks for a report; the stack trace goes to
+codefit's log on stderr, not into the answer.
+
+Treat what that call was asked to audit as **not audited**: it is not a clean result and not a
+reason to consider a change unblocked. Report it at
+<https://github.com/codefit-cli/codefit/issues> with the input that triggered it. Every
+registered tool answers this way ([ADR 0097](../decisions/0097-a-tool-failure-is-answered-as-not-audited.md)).
+
 ## Reopened surface
 
 `codefit-scan-all` stops showing a surface item once the baseline knows it. An item's
