@@ -75,20 +75,34 @@ only.
 comment knowledge, so it is the one place that can tell a carriage return that is content
 from one that is a line break.
 
-1. A CRLF pair or a lone CR is one line break, wherever it sits. One definition,
-   `lineBreakAt`, counts lines everywhere (inside quoted content and comments included); a
-   line comment ends at a line feed or a carriage return; a directive line ends at CRLF, CR,
-   LF or the end of input; a line starts after a line feed or a carriage return, for the
-   directives and for a down marker.
-2. Outside quoted content, the line break reaches the statement text as a line feed: the
-   carriage return of a CRLF pair is dropped, a lone CR is written as a line feed. Every scan
-   of census items 8 to 11 therefore receives the LF twin's bytes and is left unchanged.
-3. A carriage return inside a string literal, a quoted identifier or a PostgreSQL
+1. **The line break is decided once per file** (`lineBreakOf`). A file that holds at least
+   one line feed breaks its lines at the line feed; a carriage return directly before one
+   belongs to that break (CRLF). A file that holds no line feed and at least one carriage
+   return (CR-only) breaks its lines at the carriage return. That one byte counts lines
+   everywhere (inside quoted content and comments included), ends a line comment, ends a
+   directive line (`GO`, `DELIMITER`: main's patterns for a file with line feeds, a CR twin
+   of each for a CR-only file) and starts a line, for the directives and for a down marker.
+2. **A lone carriage return in a file that holds a line feed is not a line break.** It counts
+   no line, does not end a `--` comment and starts no line. Outside quoted content it is
+   whitespace: it separates words exactly as a space does, and is written as one.
+3. Outside quoted content, the line break reaches the statement text as a line feed: the
+   carriage return of a CRLF pair is dropped, and in a CR-only file the carriage return is
+   written as a line feed. Every scan of census items 8 to 11 therefore receives the LF
+   twin's bytes and is left unchanged.
+4. A carriage return inside a string literal, a quoted identifier or a PostgreSQL
    dollar-quoted body is content: its bytes are kept exactly as before (a dollar-quoted body
-   is PostgreSQL's string constant, and the server keeps those bytes). Such a CR still
-   counts a line when no line feed follows it, so a statement after a multi-line function
-   body in a CR-only file starts on its own line.
-4. An LF file takes no changed branch: every change acts on a carriage return only.
+   is PostgreSQL's string constant, and the server keeps those bytes). In a CR-only file it
+   still counts a line, so a statement after a multi-line function body starts on its own
+   line.
+5. A file with no carriage return takes no changed branch. In a file that holds a line feed,
+   every line number, snippet and fingerprint is the one `f854d55` reports, because the sensor
+   cuts its source lines at line feeds too (census, *outside the reader*); the reading itself
+   differs only where `f854d55` glued a carriage return to a word.
+
+The rule is per file because the reader is not the only one counting lines: the sensor
+reads every snippet and fingerprint from the source line cut at line feeds. A lone carriage
+return counted as a line break in a file with line feeds moves every later item away from
+the line the sensor reads (see *A regression in the first version*).
 
 The other mechanism — every word scan accepting a carriage return — was not taken: it would
 touch the 39 call sites of census item 8 one by one and still need items 1 to 6, because a
@@ -98,9 +112,28 @@ What ADR 0098 added only for the carriage return goes with it: `startsNamelessCo
 (the column-level check in `splitTypeAndMods`) is removed, since no carriage return reaches
 it, and `afterConstraintWord` no longer lists one.
 
+## A regression in the first version, corrected before merge
+
+The first version of this change counted a lone carriage return as a line break in every
+file. An independent verification found it moved items in files that also hold line feeds:
+under PostgreSQL, MySQL and SQL Server alike, with LF or with CRLF endings, a first table
+whose string default holds a lone carriage return (`'line1<CR>line2'`), followed by tables
+`p`, `a` and `b` each on its own line, put `p`, `a` and `b` on lines 4, 5 and 6 instead of
+2, 3 and 4. The sensor still read lines cut at line feeds, so DB-050 on `a` carried the
+fingerprint `f854d55` gave to `b`, and DB-050 on `b` the fingerprint of an empty line. The
+same held for a lone carriage return inside a quoted identifier or a block comment, for one
+between two words outside quotes, and for `\r\r\n`; and in an LF file a lone carriage return
+inside a `--` comment ended the comment, so the rest of the line was read as SQL. Decision
+points 1 and 2 are the correction; `TestLineEndings_ALoneCROutsideACROnlyFileIsNoLineBreak`
+pins it.
+
 ## What still differs from the LF twin, declared
 
-A CRLF file: nothing measured. A CR-only file, three things, each pinned by a test:
+A CRLF file: a carriage return inside quoted content keeps its bytes (decision 4), so over
+the 42 constructed shapes and 31 fixture sets of the line-ending tests, under three
+dialects, 7 of the 219 CRLF cases differ from their LF twin, all only in the text of a view,
+routine or trigger body. Nothing else was measured. A CR-only file, three things, each
+pinned by a test:
 
 1. A position **inside** a statement that comes after a line break written inside a string
    literal, a quoted identifier or a dollar-quoted body is counted short by those breaks:
@@ -109,14 +142,19 @@ A CRLF file: nothing measured. A CR-only file, three things, each pinned by a te
    statement's, are right. Counting the carriage return too means changing every counting
    site of census item 11, one of them in the rules package.
 2. The sensor reads a surface item's snippet, and hashes a finding's or a surface item's
-   fingerprint, from the source line cut at line feeds only: in a CR-only file an item on
-   line 2 or later has an empty snippet and the fingerprint of an empty line. Before this
-   change every item of a CR-only file sat on line 1 and hashed the whole file, so an
-   accepted baseline entry for such an item stops matching once.
+   fingerprint, from the source line cut at line feeds only. In a CR-only file an item on
+   line 1 gets the whole file as its snippet and is hashed from it; an item on line 2 or
+   later has an empty snippet and the fingerprint of an empty line, so the items of one rule
+   on line 2 or later of one file share one fingerprint, and accepting one of them in the
+   baseline acknowledges them all (measured: two DB-050 items on lines 2 and 3, one
+   accepted, neither reported by the next `codefit-scan-all`). Before this change every item
+   of a CR-only file sat on line 1 and hashed the whole file, so an accepted baseline entry
+   for such an item stops matching once.
 3. The unread floor's whitespace-and-comments test ends a `--` comment at a line feed only,
-   so a CR-only file codefit reads nothing from, in which a `--` comment comes before any
-   statement, is reported under the benign comment-only reason instead of its own. It is
-   still reported, never silent.
+   so a CR-only file that declares no schema and opens with a `--` comment is reported under
+   the benign comment-only reason instead of its own: whether it holds only data or
+   permissions, or nothing codefit recognizes (measured on both). The same files without
+   the opening comment keep their own reason. It is still reported, never silent.
 
 Items 2 and 3 live in the DB sensor, outside the SQL reader; changing them is a separate
 decision.
@@ -155,12 +193,23 @@ added stays, for the nameless form across any whitespace; its column-level use i
   dollar-quoted body stays in the body; an LF file reads as pinned and holds no carriage
   return. The default-expression and dollar-body rows failed on `f854d55` only for the line
   break outside the literal and for the routine's position.
-- **Mutations**: 15, each run as break, fail, restore (checked by sha256), pass. The
-  mechanism's eight (a lone CR written as CR, a CRLF's CR kept, comments, line starts, `GO`,
-  `DELIMITER`, down-marker lines, lone-CR counting) failed between 9 and 160 subtests; the
-  four on quoted content failed 3 to 22; the three pins failed when the declared difference
-  was fixed. One pin mutation first hit a counting site the pin does not reach and survived;
-  aimed at the column's own site it failed.
+- **A lone carriage return in a file with line feeds**
+  (`TestLineEndings_ALoneCROutsideACROnlyFileIsNoLineBreak`): six rows — inside a string
+  literal, a quoted identifier (three quote styles), a block comment, between two words
+  outside quotes, before a CRLF as `\r\r\n`, inside a `--` comment — × 3 dialects × {LF,
+  CRLF}, every finding's and surface item's line, snippet and fingerprint and every table's
+  line against `f854d55`'s own, written as literals measured through its binary: 33 of 36
+  failed on the first version; all pass. Run on `f854d55`'s code the test passes 30 of 36;
+  the six it fails are the row between two words, where `f854d55` read `INT<CR>PRIMARY` as
+  one word and reported DB-050 on line 1.
+- **Mutations** (on the corrected code): 22, each run as break, fail, restore (checked by
+  sha256), pass, over every line-ending test. The mechanism's eight (a CR-only line break
+  written as CR, a CRLF's CR kept, comments, line starts, `GO`, `DELIMITER`, down-marker
+  lines, no file taken as CR-only) failed between 9 and 376 subtests; the four on quoted
+  content failed 3 to 22; the three pins failed 3 to 36 when the declared difference was
+  fixed; the seven on the per-file rule (any carriage return making a CR-only file; a lone
+  CR counted as a line in a string, a quoted identifier, a block comment or outside quotes;
+  a lone CR kept as a CR byte; a line comment ended at a lone CR) failed 6 to 175.
 - **Differential**: `codefit mcp serve` built from `f854d55` and from this change,
   `codefit-scan-db` on every fixture singly and on each fixture directory and
   `codefit-scan-all` on each directory (a project copy per binary), plus five probes, as LF,
@@ -169,7 +218,14 @@ added stays, for the nameless form across any whitespace; its column-level use i
   differ; 25 are byte-identical to the LF twin's output, 101 differ from it only in
   fingerprints, snippets and the ids derived from them (difference 2), 6 also in the
   baseline counts those fingerprints feed, and 20 also in a note that names a file under the
-  benign unread reason and is otherwise the twin's (difference 3).
+  benign unread reason and is otherwise the twin's (difference 3). Mixed endings, same
+  binaries: the six rows of the lone-carriage-return test as LF and as CRLF probes, and four
+  rewrites of every fixture and probe that keep its line feeds (a lone CR after every `, `,
+  `\r\r\n` for every line feed, CRLF on every other line, a lone CR after every `-- `):
+  952 cases. Lines, snippets and fingerprints equal `f854d55`'s in 893; the other 59 are
+  places `f854d55` glued a carriage return to a word — 40 the row between two words, 19 a
+  CRLF misreading the CRLF copies above already show — and each equals the LF twin's
+  reading.
 - **Stop condition** (a finding main reports on a CRLF file changing its fingerprint): none.
   Of the items `f854d55` reports on CRLF files, none at the same rule, file and line changes
   its fingerprint; the 12 it reports and this change does not are all items it does not
@@ -177,8 +233,10 @@ added stays, for the nameless form across any whitespace; its column-level use i
 
 ## Consequences
 
-- A project whose SQL files have LF endings gets a byte-identical model, findings, surface
-  and note.
+- A project whose SQL files hold no carriage return gets a byte-identical model, findings,
+  surface and note. A file with line feeds and a stray carriage return keeps every line
+  number, snippet and fingerprint `f854d55` reports; its reading changes only where
+  `f854d55` glued that carriage return to a word.
 - A project with CRLF files gets its LF twin's audit. A project with CR-only files gets it
   too, but for the three declared differences.
 - `db.schema-file-encoding` declares the reading and the differences;
