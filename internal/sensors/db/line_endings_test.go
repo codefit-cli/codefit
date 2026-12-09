@@ -33,8 +33,10 @@ import (
 // The property these tests pin, through the REAL sensor over the REAL SQL
 // parser: a file with CRLF or CR line endings is audited exactly as the same
 // file with LF line endings — its LF twin is the oracle. The WHOLE file is
-// converted: a carriage return mixed into an otherwise LF or CRLF file is a
-// line break of its own and reads as one.
+// converted. The line break is decided once per file: a lone carriage return
+// in a file that also holds a line feed is no line break, and positions,
+// snippets and fingerprints around it stay main's
+// (TestLineEndings_ALoneCROutsideACROnlyFileIsNoLineBreak).
 //
 // The identifiers are invented.
 
@@ -571,6 +573,167 @@ func TestLineEndings_NegativeFixturesKeepTheirReading(t *testing.T) {
 	})
 }
 
+// eolMixedTail is the three statements after the carriage return of every
+// row of TestLineEndings_ALoneCROutsideACROnlyFileIsNoLineBreak.
+const eolMixedTail = "CREATE TABLE p (id INT PRIMARY KEY);\n" +
+	"CREATE TABLE a (id INT, pid INT REFERENCES p (id));\n" +
+	"CREATE TABLE b (id INT, pid INT REFERENCES p (id));\n"
+
+// eolMainTail is what f854d55 (main before ADR 0099) reports for
+// eolMixedTail with table p on line p, measured through that commit's binary
+// over a project laid out as eolAudit lays it out (V1__init.sql), in an LF and
+// in a CRLF file alike. A fingerprint hashes the line's text, not its number,
+// so the same three statements carry the same fingerprints on any line.
+func eolMainTail(p int) []string {
+	const a, b = "CREATE TABLE a (id INT, pid INT REFERENCES p (id));", "CREATE TABLE b (id INT, pid INT REFERENCES p (id));"
+	return []string{
+		fmt.Sprintf("finding DB-050 %d 83795a8f1100", p+1),
+		fmt.Sprintf("finding DB-050 %d 90737bb74c45", p+2),
+		fmt.Sprintf("surface db-fk-no-index %d 4642e46c25df %q", p+1, a),
+		fmt.Sprintf("surface db-fk-no-index %d 8254375b5ef9 %q", p+2, b),
+		fmt.Sprintf("surface db-no-timestamps %d 23f11a7d703e %q", p, "CREATE TABLE p (id INT PRIMARY KEY);"),
+		fmt.Sprintf("surface db-no-timestamps %d 360b857b174b %q", p+1, a),
+		fmt.Sprintf("surface db-no-timestamps %d 866a92660622 %q", p+2, b),
+	}
+}
+
+// eolItems is every finding and surface item of r as line, fingerprint and,
+// for a surface item, snippet: what the baseline and the agent see of it.
+func eolItems(r sdb.Result) string {
+	var out []string
+	for _, f := range r.Res.Findings {
+		out = append(out, fmt.Sprintf("finding %s %d %s", f.ID, f.Line, f.Fingerprint))
+	}
+	for _, it := range r.Res.Surface {
+		out = append(out, fmt.Sprintf("surface %s %d %s %q", it.Category, it.Line, it.Fingerprint, it.Snippet))
+	}
+	sort.Strings(out)
+	return strings.Join(out, "\n")
+}
+
+// TestLineEndings_ALoneCROutsideACROnlyFileIsNoLineBreak pins the per-file
+// line-ending rule (ADR 0099). A file that holds a line feed breaks its lines
+// at the line feed; a carriage return directly before it belongs to the break
+// (CRLF). A lone carriage return in such a file counts no line, does not end a
+// "--" comment and starts no line: outside quoted content it separates words
+// as a space does, inside it stays content. Every row's positions, snippets
+// and fingerprints are therefore main's, written as literals measured through
+// f854d55's binary (eolMainTail), in an LF file and in a CRLF file, under the
+// three dialects. The one item that differs is one main read wrongly because
+// the carriage return was glued to a word, and the row says so.
+func TestLineEndings_ALoneCROutsideACROnlyFileIsNoLineBreak(t *testing.T) {
+	type row struct {
+		name string
+		// lf builds the row's file with LF endings; the CRLF variant converts
+		// every line feed, so a "\r\n" already in it becomes "\r\r\n".
+		lf func(key string) string
+		// first is the row's own items before the tail, which starts with
+		// table p on line pLine.
+		first func(key string) []string
+		pLine int
+		// spaceTwin: the row's model is its twin's with a space for the lone
+		// carriage return.
+		spaceTwin bool
+		// absent is a table the row must not read.
+		absent string
+	}
+	noTimestamps := func(line int, fp, snippet string) []string {
+		return []string{fmt.Sprintf("surface db-no-timestamps %d %s %q", line, fp, snippet)}
+	}
+	rows := []row{
+		{
+			name: "inside a string literal",
+			lf: func(string) string {
+				return "CREATE TABLE t (id INT PRIMARY KEY, note VARCHAR(20) DEFAULT 'line1\rline2');\n" + eolMixedTail
+			},
+			first: func(string) []string {
+				return noTimestamps(1, "89ac96bc1e06", "CREATE TABLE t (id INT PRIMARY KEY, note VARCHAR(20) DEFAULT 'line1\rline2');")
+			},
+			pLine: 2,
+		},
+		{
+			name: "inside a quoted identifier",
+			lf: func(key string) string {
+				return "CREATE TABLE t (id INT PRIMARY KEY, " + namelessQuote(key, "a\rb") + " INT);\n" + eolMixedTail
+			},
+			first: func(key string) []string {
+				fp := map[string]string{"pg": "332de1ff109e", "my": "19482f79653d", "ts": "8cc97adc3379"}[key]
+				return noTimestamps(1, fp, "CREATE TABLE t (id INT PRIMARY KEY, "+namelessQuote(key, "a\rb")+" INT);")
+			},
+			pLine: 2,
+		},
+		{
+			name: "inside a block comment",
+			lf:   func(string) string { return "CREATE TABLE t (id INT PRIMARY KEY /* one\rtwo */);\n" + eolMixedTail },
+			first: func(string) []string {
+				return noTimestamps(1, "c7e3aa8f4d97", "CREATE TABLE t (id INT PRIMARY KEY /* one\rtwo */);")
+			},
+			pLine: 2,
+		},
+		{
+			// Main read INT<CR>PRIMARY as one word and reported t without a
+			// primary key (DB-050 on line 1, fingerprint e3f508145af2). That
+			// finding is the one item this row drops on purpose: the carriage
+			// return separates the words, so the key is read.
+			name:      "between two words outside quotes",
+			lf:        func(string) string { return "CREATE TABLE t (id INT\rPRIMARY KEY);\n" + eolMixedTail },
+			first:     func(string) []string { return noTimestamps(1, "22bc2150b134", "CREATE TABLE t (id INT\rPRIMARY KEY);") },
+			pLine:     2,
+			spaceTwin: true,
+		},
+		{
+			name:  "before a CRLF, as \\r\\r\\n",
+			lf:    func(string) string { return "CREATE TABLE t (id INT PRIMARY KEY);\r\n" + eolMixedTail },
+			first: func(string) []string { return noTimestamps(1, "22bc2150b134", "CREATE TABLE t (id INT PRIMARY KEY);") },
+			pLine: 2,
+		},
+		{
+			name: "inside a -- comment, which still runs to the line feed",
+			lf: func(string) string {
+				return "-- note\rCREATE TABLE x (id INT);\nCREATE TABLE t (id INT PRIMARY KEY);\n" + eolMixedTail
+			},
+			first:     func(string) []string { return noTimestamps(2, "22bc2150b134", "CREATE TABLE t (id INT PRIMARY KEY);") },
+			pLine:     3,
+			spaceTwin: true,
+			absent:    "x",
+		},
+	}
+	for _, rw := range rows {
+		for _, key := range []string{"pg", "my", "ts"} {
+			for _, e := range []struct{ name, eol string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
+				t.Run(rw.name+"/"+key+"/"+e.name, func(t *testing.T) {
+					src := eolConvert(rw.lf(key), e.eol)
+					r := eolAudit(t, sensorDialect(key), []eolFile{{"V1__init.sql", []byte(src)}})
+					want := append(rw.first(key), eolMainTail(rw.pLine)...)
+					sort.Strings(want)
+					if got := eolItems(r); got != strings.Join(want, "\n") {
+						t.Errorf("items:\n%s\nwant main's:\n%s", got, strings.Join(want, "\n"))
+					}
+					for i, name := range []string{"p", "a", "b"} {
+						if got := modelTable(t, r, name).Pos.Line; got != rw.pLine+i {
+							t.Errorf("table %s on line %d, want %d", name, got, rw.pLine+i)
+						}
+					}
+					if rw.absent != "" {
+						for _, tb := range r.Schema.Tables {
+							if tb.Name == rw.absent {
+								t.Errorf("table %s was read out of a comment", rw.absent)
+							}
+						}
+					}
+					if rw.spaceTwin {
+						twinSrc := eolConvert(strings.ReplaceAll(rw.lf(key), "\r", " "), e.eol)
+						twin := eolAudit(t, sensorDialect(key), []eolFile{{"V1__init.sql", []byte(twinSrc)}})
+						if got, want := eolDigest(t, r), eolDigest(t, twin); got != want {
+							t.Errorf("model and items differ from the twin with a space for the carriage return:\n%s\nwant:\n%s", got, want)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 // TestLineEndings_CROnlyUnreadReasonIsDeclared pins a declared difference of a
 // file with CR line endings only, which lives outside the SQL reader: the
 // sensor's own check of whether a file holds anything but whitespace and
@@ -651,10 +814,10 @@ func TestLineEndings_CROnlySnippetIsDeclared(t *testing.T) {
 // position a CR-only file does not share with its LF twin. A line break inside
 // a string literal, a quoted identifier or a dollar-quoted body is content and
 // keeps its bytes (S14 point 3); the statement still starts on its line,
-// because the tokenizer counts a lone carriage return as a line break wherever
-// it sits, but a position INSIDE the statement is counted from the line feeds
-// of the statement's text, so in a CR-only file an item after such a break is
-// placed short by it. The next statement is on its line again.
+// because in a CR-only file the tokenizer counts every carriage return as a
+// line break, quoted content included, but a position INSIDE the statement is
+// counted from the line feeds of the statement's text, so an item after such a
+// break is placed short by it. The next statement is on its line again.
 func TestLineEndings_CROnlyPositionAfterAQuotedBreakIsDeclared(t *testing.T) {
 	const lf = "CREATE TABLE p (id INT PRIMARY KEY);\n" +
 		"CREATE TABLE t (id INT PRIMARY KEY, c VARCHAR(10) DEFAULT 'a\nb',\n" +

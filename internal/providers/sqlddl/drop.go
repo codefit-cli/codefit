@@ -218,7 +218,8 @@ var columnConstraintKindKeywords = func() map[string]bool {
 // the word CONSTRAINT followed by a space, a tab or a line feed, and returns
 // what follows it, trimmed (ADR 0098). A carriage return never reaches it
 // outside quoted content: split() hands every statement over with its line
-// breaks written as line feeds, whatever the file's convention (ADR 0099).
+// breaks written as line feeds, whatever the file's convention, and a lone
+// carriage return in a file with line feeds written as a space (ADR 0099).
 func afterConstraintWord(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	const word = "CONSTRAINT"

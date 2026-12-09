@@ -434,13 +434,13 @@ func TestNamelessConstraint_MalformedBodyItemMarks(t *testing.T) {
 // TestNamelessConstraint_KindKeywordAwayFromKEYMarksInTheBody pins the one
 // declared difference the malformed item has a wider shape for: in a CREATE
 // TABLE body, PRIMARY or FOREIGN separated from KEY by a tab, two or more
-// spaces or a line break (LF, CRLF or CR). The nameless spelling marks the table as a statement
+// spaces or a line break. The nameless spelling marks the table as a statement
 // that could not be reduced, as `CONSTRAINT PRIMARY` with no KEY does; its
 // bare twin reads a column named after the reserved word, the key lost and the
 // table proven — a defect of the bare reading older than ADR 0098, not changed
 // here. The twin's reading is pinned too, so this row fails when it is fixed.
 func TestNamelessConstraint_KindKeywordAwayFromKEYMarksInTheBody(t *testing.T) {
-	for _, sep := range []string{"\t", "  ", "\n", "\r\n", "\r"} {
+	for _, sep := range []string{"\t", "  ", "\n", "\r\n"} {
 		for _, body := range []struct{ kw, rest, twinShape string }{
 			{"PRIMARY", "KEY (id)", "cols=id,c,PRIMARY pk= idx= fk= proven"},
 			{"FOREIGN", "KEY (c) REFERENCES p (id)", "cols=id,c,FOREIGN pk= idx= fk=FOREIGN>p.id proven"},
