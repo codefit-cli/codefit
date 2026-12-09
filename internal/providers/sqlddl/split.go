@@ -157,7 +157,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 			// is non-empty at this point.
 			flush(termGoBreak)
 			term = newTerm
-			if strings.Contains(s[i:i+adv], "\n") {
+			if endsWithLineBreak(s[i : i+adv]) {
 				line++
 			}
 			i += adv
@@ -173,7 +173,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 		// DELIMITER //…// are unaffected (the whole body is one statement here).
 		if adv := matchGoBatchSeparator(s, i); adv > 0 {
 			flush(termGoBreak)
-			if strings.Contains(s[i:i+adv], "\n") {
+			if endsWithLineBreak(s[i : i+adv]) {
 				line++
 			}
 			i += adv
@@ -183,9 +183,10 @@ func split(src []byte, dialect *Dialect) []stmt {
 		c := s[i]
 		switch {
 		case matchLineComment(s, i, dialect.LineComments) > 0:
-			// line comment: skip to newline (not added to the statement)
+			// line comment: skip to the line break, of any convention (not
+			// added to the statement)
 			commentStart := i
-			for i < n && s[i] != '\n' {
+			for i < n && s[i] != '\n' && s[i] != '\r' {
 				i++
 			}
 			// A migration tool's up/down marker is a line comment (ADR 0093,
@@ -220,7 +221,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 			// block comment (universal, not a dialect field)
 			i += 2
 			for i < n && (i+1 >= n || s[i] != '*' || s[i+1] != '/') {
-				if s[i] == '\n' {
+				if lineBreakAt(s, i) {
 					line++
 				}
 				i++
@@ -251,7 +252,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 						i += len(tag)
 						break
 					}
-					if s[i] == '\n' {
+					if lineBreakAt(s, i) {
 						line++
 					}
 					buf.WriteByte(s[i])
@@ -291,13 +292,21 @@ func split(src []byte, dialect *Dialect) []stmt {
 			}
 			flush(kind)
 			i += len(term)
-		case c == '\n':
+		case c == '\r' && i+1 < n && s[i+1] == '\n':
+			// The carriage return of a CRLF line break: the line feed after it
+			// is the break, so the statement holds what the LF twin holds.
+			i++
+		case c == '\n' || c == '\r':
+			// A line break; a carriage return not followed by a line feed is
+			// one on its own (CR line endings). Outside quoted content it is
+			// written as a line feed, so every scan of the statement text sees
+			// the LF twin's bytes (ADR 0099).
 			line++
 			if startLine != 0 {
-				buf.WriteByte(c)
+				buf.WriteByte('\n')
 			}
 			i++
-		case c == ' ' || c == '\t' || c == '\r':
+		case c == ' ' || c == '\t':
 			if startLine != 0 {
 				buf.WriteByte(c)
 			}
@@ -373,7 +382,7 @@ func scanStringLiteral(buf *strings.Builder, s string, i, line int, quote byte) 
 			i++
 			break
 		}
-		if s[i] == '\n' {
+		if lineBreakAt(s, i) {
 			line++
 		}
 		buf.WriteByte(s[i])
@@ -407,7 +416,7 @@ func scanIdentQuoted(s string, i, line int, qp QuotePair) (string, int, int) {
 			closed = true
 			break
 		}
-		if s[i] == '\n' {
+		if lineBreakAt(s, i) {
 			line++
 		}
 		writeIdentByte(&out, s[i])
@@ -467,24 +476,41 @@ func isAlnum(b byte) bool {
 // while making a word-leading argument (a type/identifier) categorically
 // impossible to match — dialect-free, no fixture in this package uses a
 // punctuation-only delimiter token as a real column/type name.
-var reDelimiterDirective = regexp.MustCompile(`(?i)^[ \t]*DELIMITER[ \t]+([^\w\s]+)[ \t]*(\r?\n|$)`)
+var reDelimiterDirective = regexp.MustCompile(`(?i)^[ \t]*DELIMITER[ \t]+([^\w\s]+)[ \t]*(\r\n?|\n|$)`)
 
 // reGoBatchSeparator matches a T-SQL/sqlcmd "GO" batch-separator line: the
 // ENTIRE trimmed line must be "GO" (case-insensitive) — this word-boundary
 // requirement (immediately followed by only whitespace then end-of-line/EOF)
 // is what keeps it from ever matching part of a longer identifier such as
 // "GOTO" or a column literally named "go".
-var reGoBatchSeparator = regexp.MustCompile(`(?i)^[ \t]*GO[ \t]*(\r?\n|$)`)
+var reGoBatchSeparator = regexp.MustCompile(`(?i)^[ \t]*GO[ \t]*(\r\n?|\n|$)`)
 
 // isAtLineStart reports whether s[i] begins a new line (i==0 or the previous
-// byte is '\n'). Both DELIMITER-directive and GO-batch-separator recognition
+// byte ends a line break: '\n', or '\r' for CR line endings). Both DELIMITER-directive and GO-batch-separator recognition
 // are gated on this: they only ever fire between statement content and the
 // start of a line, never with a string, comment, or quoted identifier
 // straddling the boundary — every such token is fully consumed in a single
 // loop iteration elsewhere in split(), so i is never left mid-token when this
 // check runs.
 func isAtLineStart(s string, i int) bool {
-	return i == 0 || s[i-1] == '\n'
+	return i == 0 || s[i-1] == '\n' || s[i-1] == '\r'
+}
+
+// lineBreakAt reports whether s[i] ends a line: a line feed, or a carriage
+// return that no line feed follows (CR line endings). The carriage return of
+// a CRLF pair is not counted; its line feed is. It is the one definition of a
+// line break of this package: split() counts lines with it everywhere, inside
+// strings, quoted identifiers, dollar-quoted bodies and comments included, so
+// a statement starts on the line it starts on in the file's own convention
+// (ADR 0099).
+func lineBreakAt(s string, i int) bool {
+	return s[i] == '\n' || (s[i] == '\r' && (i+1 >= len(s) || s[i+1] != '\n'))
+}
+
+// endsWithLineBreak reports whether a matched directive line (DELIMITER, GO)
+// consumed its line break.
+func endsWithLineBreak(m string) bool {
+	return m != "" && lineBreakAt(m, len(m)-1)
 }
 
 // matchDelimiterDirective returns the byte length to advance and the new

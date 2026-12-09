@@ -1349,13 +1349,13 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 	if bare, ok := leadingNamelessConstraint(item); ok {
 		// `CONSTRAINT <kind> …` with no name (MySQL, MariaDB): read as the
 		// same item without the word CONSTRAINT, its bare twin (ADR 0098),
-		// whatever whitespace — a carriage return included — separates the
-		// two words. The twin's own dispatch, the case below, sends PRIMARY
-		// KEY, UNIQUE, FOREIGN KEY and CHECK here unnamed. A PRIMARY or
-		// FOREIGN with no KEY after it is the one shape where it does not: it
-		// reads a column named after the reserved word. The nameless spelling
-		// is not read as that column — it falls to applyTableConstraint's
-		// MarkUnproven floor, as it did before ADR 0098.
+		// whatever whitespace separates the two words. The twin's own
+		// dispatch, the case below, sends PRIMARY KEY, UNIQUE, FOREIGN KEY
+		// and CHECK here unnamed. A PRIMARY or FOREIGN with no KEY after it
+		// is the one shape where it does not: it reads a column named after
+		// the reserved word. The nameless spelling is not read as that
+		// column — it falls to applyTableConstraint's MarkUnproven floor, as
+		// it did before ADR 0098.
 		b.applyTableConstraint(t, bare, ident{}, pos)
 		return
 	}
@@ -2038,8 +2038,8 @@ func trimWithCheckPrefix(act string) string {
 // keeps falling to the abstention floor rather than being guessed at.
 func isAddListContinuation(act string) bool {
 	if _, ok := leadingNamelessConstraint(act); ok {
-		// A nameless constraint continues the list as its bare twin does,
-		// across a carriage return too (ADR 0098).
+		// A nameless constraint continues the list as its bare twin does
+		// (ADR 0098).
 		return true
 	}
 	switch leadingKeyword(act) {
@@ -2073,8 +2073,7 @@ func isAddListContinuation(act string) bool {
 func (b *builder) applyAlterAdd(t *db.Table, item string, pos db.Pos) bool {
 	if bare, ok := leadingNamelessConstraint(item); ok {
 		// `ADD CONSTRAINT <kind> …` with no name: its bare twin `ADD <kind> …`
-		// (ADR 0098), across a carriage return too (see
-		// leadingNamelessConstraint).
+		// (ADR 0098).
 		return b.applyAlterAdd(t, bare, pos)
 	}
 	kw := leadingKeyword(item)
@@ -2596,11 +2595,7 @@ func splitTypeAndMods(rest string, modifiers map[string]bool) (typeExpr, mods st
 			if pi := strings.IndexByte(kw, '('); pi >= 0 {
 				kw = kw[:pi]
 			}
-			// A nameless column constraint ends the type wherever its bare
-			// twin's keyword would, a carriage return after CONSTRAINT
-			// included (ADR 0098). CONSTRAINT is in every dialect's
-			// modifiers; the check reads that data, not a dialect name.
-			if modifiers[strings.ToUpper(kw)] || (modifiers["CONSTRAINT"] && startsNamelessColumnConstraint(rest[i:])) {
+			if modifiers[strings.ToUpper(kw)] {
 				return strings.TrimSpace(rest[:i]), strings.TrimSpace(rest[i:])
 			}
 		}

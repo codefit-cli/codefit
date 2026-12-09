@@ -212,8 +212,10 @@ func matchSectionMarker(comment string, column0, leadingBlank bool) (sectionMark
 
 // lineCommentPosition reports, for a comment opener at s[i], whether it is the
 // first byte of its line and whether only spaces or tabs precede it on the line.
+// A line starts after a line feed or a carriage return, whatever the file's
+// line-ending convention (ADR 0099).
 func lineCommentPosition(s string, i int) (column0, leadingBlank bool) {
-	start := strings.LastIndexByte(s[:i], '\n') + 1
+	start := strings.LastIndexAny(s[:i], "\r\n") + 1
 	if start == i {
 		return true, true
 	}

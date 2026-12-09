@@ -215,14 +215,10 @@ var columnConstraintKindKeywords = func() map[string]bool {
 }()
 
 // afterConstraintWord reports whether s, past leading whitespace, starts with
-// the word CONSTRAINT followed by whitespace of any kind, a carriage return
-// included, and returns what follows it, trimmed. The leading-keyword scans of
-// this package (leadingKeyword, firstToken) break on a space, a tab, a line
-// feed or '(' but not on a carriage return: in a file with CRLF or CR line
-// endings, `CONSTRAINT\r\n  PRIMARY KEY (id)` leads with the word
-// "CONSTRAINT\r" for them, which nothing matches. The nameless form is
-// recognized through this check instead, so its line break does not decide
-// how it is read (ADR 0098).
+// the word CONSTRAINT followed by a space, a tab or a line feed, and returns
+// what follows it, trimmed (ADR 0098). A carriage return never reaches it
+// outside quoted content: split() hands every statement over with its line
+// breaks written as line feeds, whatever the file's convention (ADR 0099).
 func afterConstraintWord(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	const word = "CONSTRAINT"
@@ -230,7 +226,7 @@ func afterConstraintWord(s string) (string, bool) {
 		return "", false
 	}
 	switch s[len(word)] {
-	case ' ', '\t', '\n', '\r':
+	case ' ', '\t', '\n':
 		return strings.TrimSpace(s[len(word):]), true
 	}
 	return "", false
@@ -245,26 +241,15 @@ func afterConstraintWord(s string) (string, bool) {
 // exception is a malformed CREATE TABLE body item, PRIMARY or FOREIGN with no
 // KEY after it, which marks instead of becoming a column (see applyTableItem).
 //
-// The dispatchers call it BEFORE they switch on leadingKeyword (see
-// afterConstraintWord). Only the nameless form is recognized here; every other
-// item, a named constraint after a carriage return included, still goes
-// through the dispatch it went through before.
+// The dispatchers call it BEFORE they switch on leadingKeyword. Only the
+// nameless form is recognized here; every other item, a named constraint
+// included, still goes through the dispatch it went through before.
 func leadingNamelessConstraint(item string) (string, bool) {
 	rest, ok := afterConstraintWord(item)
 	if !ok || !constraintKindKeywords[strings.ToUpper(rawTokenAt(rest, 0))] {
 		return "", false
 	}
 	return rest, true
-}
-
-// startsNamelessColumnConstraint reports whether s is the column-level
-// nameless form `CONSTRAINT <keyword> …`, whatever whitespace separates the
-// two words. splitTypeAndMods ends a column's type there, as it ends the bare
-// twin's type at the keyword; without it the word "CONSTRAINT\r" was read
-// into the type.
-func startsNamelessColumnConstraint(s string) bool {
-	rest, ok := afterConstraintWord(s)
-	return ok && columnConstraintKindKeywords[strings.ToUpper(rawTokenAt(rest, 0))]
 }
 
 // constraintName splits a named "CONSTRAINT <name> <body>" item into its
