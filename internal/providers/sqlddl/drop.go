@@ -103,15 +103,6 @@ type tableNames struct {
 	// decl is the statement that put the table in the model, the text a mark
 	// on the table as a whole carries.
 	decl string
-	// nameless is set once the table was given a constraint written as
-	// `CONSTRAINT <kind> …` with no name between the two (MySQL and MariaDB
-	// allow the symbol to be omitted; see constraintName). The server named it,
-	// codefit does not know how, and the body after the keyword is not reduced
-	// as the constraint it is — so any later DROP of an index or a constraint
-	// could be naming it, and none is ever "provably nothing" on this table.
-	// Forgetting names (a rename codefit does not decompose) does not clear it:
-	// the constraint is still there.
-	nameless bool
 }
 
 // namesOf returns t's bookkeeping, aligned with t's current slices.
@@ -199,51 +190,98 @@ func (b *builder) forgetAllNames() {
 	}
 }
 
-// constraintKindKeywords are the words that open a constraint body. Right after
-// CONSTRAINT, UNQUOTED, one of them is not a name: MySQL and MariaDB let the
-// symbol be omitted (`ADD CONSTRAINT UNIQUE KEY (c)`, `CONSTRAINT CHECK (…)`).
-// A quoted identifier spelled like one is a real name; a name that only starts
-// with one (unique_email, check1) is a name.
+// constraintKindKeywords are the words that open a table constraint body. Right
+// after CONSTRAINT, UNQUOTED, one of them is not a name: MySQL and MariaDB let
+// the symbol be omitted (`ADD CONSTRAINT UNIQUE KEY (c)`, `CONSTRAINT CHECK
+// (…)`), and each of them is a reserved word in PostgreSQL, MySQL and SQL
+// Server, so unquoted it cannot be a name in any of them. A quoted identifier
+// spelled like one is a real name; a name that only starts with one
+// (unique_email, check1) is a name (ADR 0098).
 var constraintKindKeywords = map[string]bool{"PRIMARY": true, "UNIQUE": true, "FOREIGN": true, "CHECK": true}
 
-// constraintName splits a "CONSTRAINT <name> <body>" item into its normalized
-// name and its body. The body is exactly what stripConstraintName returns, so
-// the constraint is reduced as it always was; only the name is new.
-//
-// nameless reports the symbol-less form: the token after CONSTRAINT is an
-// unquoted kind keyword, so the item declares a constraint whose name the
-// server generated and codefit does not derive. name is then "", never the
-// keyword, so no later DROP can resolve against the keyword.
-func constraintName(item string) (name ident, body string, nameless bool) {
-	rest := strings.TrimSpace(strings.TrimSpace(item)[len("CONSTRAINT"):])
-	raw := rawTokenAt(rest, 0)
-	if constraintKindKeywords[strings.ToUpper(raw)] {
-		return ident{}, stripConstraintName(item), true
+// columnConstraintKindKeywords are the words that may open a COLUMN constraint
+// after a bare CONSTRAINT in the grammars the column reader handles: the table
+// kinds above, plus PostgreSQL's and SQL Server's REFERENCES, NOT NULL, NULL
+// and DEFAULT. All of them are reserved words in the three dialects, so
+// unquoted right after CONSTRAINT none of them is a name. GENERATED is left
+// out on purpose: it is not reserved in PostgreSQL, so `CONSTRAINT generated
+// CHECK (…)` names a constraint there.
+var columnConstraintKindKeywords = func() map[string]bool {
+	out := map[string]bool{"REFERENCES": true, "NOT": true, "NULL": true, "DEFAULT": true}
+	for kw := range constraintKindKeywords {
+		out[kw] = true
 	}
-	return parseIdent(raw), stripConstraintName(item), false
+	return out
+}()
+
+// afterConstraintWord reports whether s, past leading whitespace, starts with
+// the word CONSTRAINT followed by whitespace of any kind, a carriage return
+// included, and returns what follows it, trimmed. The leading-keyword scans of
+// this package (leadingKeyword, firstToken) break on a space, a tab, a line
+// feed or '(' but not on a carriage return: in a file with CRLF or CR line
+// endings, `CONSTRAINT\r\n  PRIMARY KEY (id)` leads with the word
+// "CONSTRAINT\r" for them, which nothing matches. The nameless form is
+// recognized through this check instead, so its line break does not decide
+// how it is read (ADR 0098).
+func afterConstraintWord(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	const word = "CONSTRAINT"
+	if len(s) <= len(word) || !strings.EqualFold(s[:len(word)], word) {
+		return "", false
+	}
+	switch s[len(word)] {
+	case ' ', '\t', '\n', '\r':
+		return strings.TrimSpace(s[len(word):]), true
+	}
+	return "", false
 }
 
-// applyConstraintItem reduces a "CONSTRAINT <name> <body>" item of a CREATE
-// TABLE body or of an ALTER TABLE … ADD. A symbol-less item (constraintName's
-// nameless) is reduced exactly as before — its body, the text after the kind
-// keyword, is still read as whatever it looks like, a mis-reduction older than
-// ADR 0094 and deliberately left alone — but records no name for what it
-// declares (not even an index name the body writes after KEY, which before was
-// not recorded either), and the table remembers that it holds a constraint
-// whose name codefit never established.
+// leadingNamelessConstraint reports whether item is the table-level nameless
+// form `CONSTRAINT <kind> …`, whatever whitespace separates the two words, and
+// returns its bare twin: the item from the kind keyword on, the same text
+// without the word CONSTRAINT. The callers reduce the bare twin as they reduce
+// it when it is written that way, so the nameless form gets the bare form's
+// model, marks, census and recorded names by construction (ADR 0098). The one
+// exception is a malformed CREATE TABLE body item, PRIMARY or FOREIGN with no
+// KEY after it, which marks instead of becoming a column (see applyTableItem).
+//
+// The dispatchers call it BEFORE they switch on leadingKeyword (see
+// afterConstraintWord). Only the nameless form is recognized here; every other
+// item, a named constraint after a carriage return included, still goes
+// through the dispatch it went through before.
+func leadingNamelessConstraint(item string) (string, bool) {
+	rest, ok := afterConstraintWord(item)
+	if !ok || !constraintKindKeywords[strings.ToUpper(rawTokenAt(rest, 0))] {
+		return "", false
+	}
+	return rest, true
+}
+
+// startsNamelessColumnConstraint reports whether s is the column-level
+// nameless form `CONSTRAINT <keyword> …`, whatever whitespace separates the
+// two words. splitTypeAndMods ends a column's type there, as it ends the bare
+// twin's type at the keyword; without it the word "CONSTRAINT\r" was read
+// into the type.
+func startsNamelessColumnConstraint(s string) bool {
+	rest, ok := afterConstraintWord(s)
+	return ok && columnConstraintKindKeywords[strings.ToUpper(rawTokenAt(rest, 0))]
+}
+
+// constraintName splits a named "CONSTRAINT <name> <body>" item into its
+// normalized name and its body. The body is exactly what stripConstraintName
+// returns. The symbol-less form never reaches it: its callers route that form
+// to its bare twin first (leadingNamelessConstraint).
+func constraintName(item string) (name ident, body string) {
+	rest := strings.TrimSpace(strings.TrimSpace(item)[len("CONSTRAINT"):])
+	return parseIdent(rawTokenAt(rest, 0)), stripConstraintName(item)
+}
+
+// applyConstraintItem reduces a named "CONSTRAINT <name> <body>" item of a
+// CREATE TABLE body or of an ALTER TABLE … ADD: the body as any constraint
+// body, recorded under the name (ADR 0094).
 func (b *builder) applyConstraintItem(t *db.Table, item string, pos db.Pos) {
-	name, body, nameless := constraintName(item)
-	if !nameless {
-		b.applyTableConstraint(t, body, name, pos)
-		return
-	}
-	before := len(t.Indexes)
-	b.applyTableConstraint(t, body, ident{}, pos)
-	n := b.namesOf(t)
-	for i := before; i < len(n.indexes); i++ {
-		n.indexes[i].name = ident{}
-	}
-	n.nameless = true
+	name, body := constraintName(item)
+	b.applyTableConstraint(t, body, name, pos)
 }
 
 // rawTokenAt returns the identifier that starts at s[off] in its source
@@ -362,7 +400,10 @@ func (b *builder) bodyIndexName(constraint ident, body string) ident {
 // inlineConstraintNames reads the `CONSTRAINT <name> <kind>` clauses of a
 // column definition's modifier tail, at top level only (a CONSTRAINT keyword
 // inside a string, a quoted identifier or a parenthesized expression is data).
-// Each name is attributed to the object the keyword after it declares.
+// Each name is attributed to the object the keyword after it declares. A
+// `CONSTRAINT <kind>` clause with no name (MySQL's `c INT CONSTRAINT CHECK
+// (…)`) records nothing, exactly as its bare twin `c INT CHECK (…)`: the kind
+// keyword is never a name (ADR 0098).
 type inlineNames struct {
 	pk, unique, fk ident
 	others         []ident
@@ -373,6 +414,9 @@ func inlineConstraintNames(mods string) inlineNames {
 	toks := topLevelTokens(mods)
 	for i := 0; i+2 < len(toks); i++ {
 		if !toks[i].word || toks[i].text != "CONSTRAINT" {
+			continue
+		}
+		if toks[i+1].word && columnConstraintKindKeywords[toks[i+1].text] {
 			continue
 		}
 		name := parseIdent(rawTokenAt(mods, toks[i+1].off))
@@ -543,13 +587,9 @@ func (b *builder) constraintsNamed(t *db.Table, n *tableNames, name ident) []con
 // name on the same table. A foreign key is not index-backed, so an unnamed one
 // keeps the answer true regardless.
 //
-// A table holding a symbol-less constraint (tableNames.nameless) could carry
-// any name: what that constraint is cannot be told from the model, whose
-// reduction of it is not the constraint it is, so no inference applies.
+// A constraint written with no name after CONSTRAINT is reduced as its bare
+// twin (ADR 0098), so it is one of the unnamed objects counted here.
 func (b *builder) unnamedConstraintCouldBe(t *db.Table, n *tableNames, name ident) bool {
-	if n.nameless {
-		return true
-	}
 	for _, fk := range n.fks {
 		if !fk.name.named() {
 			return true
@@ -839,14 +879,9 @@ func (b *builder) droppableAsIndex(r indexRecord) bool {
 }
 
 // holdsUnnamedDroppableIndex reports whether t holds an index without a
-// recorded name that a DROP INDEX could remove. A table holding a symbol-less
-// constraint counts: the index behind it may be one the model does not show
-// as such.
+// recorded name that a DROP INDEX could remove.
 func (b *builder) holdsUnnamedDroppableIndex(t *db.Table) bool {
 	n := b.namesOf(t)
-	if n.nameless {
-		return true
-	}
 	for _, r := range n.indexes {
 		if !r.name.named() && b.droppableAsIndex(r) {
 			return true

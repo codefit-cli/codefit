@@ -1346,6 +1346,19 @@ func (b *builder) applyTableItem(t *db.Table, item string, pos db.Pos) {
 		return
 	}
 	item = strings.TrimSpace(item)
+	if bare, ok := leadingNamelessConstraint(item); ok {
+		// `CONSTRAINT <kind> …` with no name (MySQL, MariaDB): read as the
+		// same item without the word CONSTRAINT, its bare twin (ADR 0098),
+		// whatever whitespace — a carriage return included — separates the
+		// two words. The twin's own dispatch, the case below, sends PRIMARY
+		// KEY, UNIQUE, FOREIGN KEY and CHECK here unnamed. A PRIMARY or
+		// FOREIGN with no KEY after it is the one shape where it does not: it
+		// reads a column named after the reserved word. The nameless spelling
+		// is not read as that column — it falls to applyTableConstraint's
+		// MarkUnproven floor, as it did before ADR 0098.
+		b.applyTableConstraint(t, bare, ident{}, pos)
+		return
+	}
 	up := strings.ToUpper(item)
 	kw := leadingKeyword(item)
 	switch {
@@ -1427,10 +1440,25 @@ func cutMissingComma(item string) (host, residual string, cut int, ok bool) {
 
 // constraintPreambleStart returns the offset of the `CONSTRAINT <name>` preamble
 // immediately preceding off, or off when the two tokens before off are not one.
+//
+// The name may be absent (MySQL, MariaDB: `CONSTRAINT UNIQUE KEY (c)`): an
+// unquoted CONSTRAINT directly before the head is the preamble too, so the
+// nameless item `CONSTRAINT FOREIGN KEY (c) REFERENCES …` is not cut at its
+// own kind keyword — which left a bare CONSTRAINT behind that marked the table
+// — and `b INT CONSTRAINT PRIMARY KEY (a, b)` is cut before CONSTRAINT, exactly
+// where its bare twin `b INT PRIMARY KEY (a, b)` is cut (ADR 0098). A head is
+// always an unquoted keyword, and a quoted "CONSTRAINT" keeps its quote here,
+// so this never reads a quoted name.
 func constraintPreambleStart(item string, off int) int {
 	head := strings.TrimRight(item[:off], " \t\r\n")
 	nameStart := strings.LastIndexAny(head, " \t\r\n") + 1
-	if nameStart == 0 || nameStart == len(head) {
+	if nameStart == len(head) {
+		return off
+	}
+	if strings.EqualFold(head[nameStart:], "CONSTRAINT") {
+		return nameStart
+	}
+	if nameStart == 0 {
 		return off
 	}
 	rest := strings.TrimRight(head[:nameStart-1], " \t\r\n")
@@ -2009,6 +2037,11 @@ func trimWithCheckPrefix(act string) string {
 // definition continuing an "ADD a int, b int" list is NOT claimed here, so it
 // keeps falling to the abstention floor rather than being guessed at.
 func isAddListContinuation(act string) bool {
+	if _, ok := leadingNamelessConstraint(act); ok {
+		// A nameless constraint continues the list as its bare twin does,
+		// across a carriage return too (ADR 0098).
+		return true
+	}
 	switch leadingKeyword(act) {
 	case "CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "CHECK":
 		return true
@@ -2038,6 +2071,12 @@ func isAddListContinuation(act string) bool {
 // applyAlterTable ANDs the result across the whole statement's parts, so the
 // census can only ever record a statement none of whose parts changed anything.
 func (b *builder) applyAlterAdd(t *db.Table, item string, pos db.Pos) bool {
+	if bare, ok := leadingNamelessConstraint(item); ok {
+		// `ADD CONSTRAINT <kind> …` with no name: its bare twin `ADD <kind> …`
+		// (ADR 0098), across a carriage return too (see
+		// leadingNamelessConstraint).
+		return b.applyAlterAdd(t, bare, pos)
+	}
 	kw := leadingKeyword(item)
 	switch {
 	case kw == "CONSTRAINT":
@@ -2557,7 +2596,11 @@ func splitTypeAndMods(rest string, modifiers map[string]bool) (typeExpr, mods st
 			if pi := strings.IndexByte(kw, '('); pi >= 0 {
 				kw = kw[:pi]
 			}
-			if modifiers[strings.ToUpper(kw)] {
+			// A nameless column constraint ends the type wherever its bare
+			// twin's keyword would, a carriage return after CONSTRAINT
+			// included (ADR 0098). CONSTRAINT is in every dialect's
+			// modifiers; the check reads that data, not a dialect name.
+			if modifiers[strings.ToUpper(kw)] || (modifiers["CONSTRAINT"] && startsNamelessColumnConstraint(rest[i:])) {
 				return strings.TrimSpace(rest[:i]), strings.TrimSpace(rest[i:])
 			}
 		}

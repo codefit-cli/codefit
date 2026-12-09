@@ -422,87 +422,101 @@ func dropForms() []dropForm {
 
 		// ---------------- A constraint written with no name after CONSTRAINT ----------------
 		//
-		// MySQL and MariaDB let the symbol be omitted. The reader cannot establish
-		// the name the server generates, so the table holds a constraint that any
-		// later DROP could be naming: no such DROP on it is "provably nothing". The
-		// fingerprints also show the older mis-reduction this change deliberately
-		// leaves alone: the body after the kind keyword is reduced as something
-		// else (a plain index on pid, a lost primary key, a lost foreign key).
+		// MySQL and MariaDB let the symbol be omitted. Since ADR 0098 the item is
+		// reduced as its bare twin, the same item without the word CONSTRAINT:
+		// the uniqueness, primary key or foreign key it declares is in the model,
+		// and a later DROP behaves exactly as after the bare twin. Before ADR 0098
+		// the body after the kind keyword was read as something else (a plain
+		// index on pid, a lost primary key, a lost foreign key) and the table was
+		// remembered as holding a constraint any DROP could be naming; every row
+		// below that changed verdict or fingerprint says so.
 		{"mysql ADD CONSTRAINT UNIQUE KEY (col) with no name, then DROP CONSTRAINT IF EXISTS col", my, myNamelessBase +
 			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
-			// MySQL names the unique index after its first column.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
+			// MySQL names the unique index after its first column; codefit does
+			// not derive that name, and the unnamed unique could carry it, so the
+			// drop marks — as after `ADD UNIQUE KEY (pid)`. The index is unique
+			// now (it was a plain one before ADR 0098).
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id drop", "p": "cols=id pk=id idx= fk= proven"}},
 		{"mysql ADD CONSTRAINT UNIQUE KEY name (col) with no symbol, then DROP CONSTRAINT IF EXISTS name", my, myNamelessBase +
-			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY uq_pid (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS uq_pid;\n", verdictMarks,
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY uq_pid (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS uq_pid;\n", verdictRemoves,
+			// Was "marks": the index name written after KEY was not recorded. It
+			// is now, as after `ADD UNIQUE KEY uq_pid (pid)`, so the drop removes
+			// exactly that index.
+			map[string]string{"c": "cols=id,pid pk=id idx= fk=pid>p.id proven"}},
 		{"mysql ADD CONSTRAINT UNIQUE INDEX (col) with no name, then DROP CONSTRAINT IF EXISTS col", my, myNamelessBase +
 			"ALTER TABLE c ADD CONSTRAINT UNIQUE INDEX (pid);\nALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id drop"}},
 		{"mysql lower-case add constraint unique key (col), then drop constraint if exists col", my, myNamelessBase +
 			"alter table c add constraint unique key (pid);\nalter table c drop constraint if exists pid;\n", verdictMarks,
 			// The kind keyword is a keyword in any case.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id drop"}},
 		{"mysql CREATE TABLE item CONSTRAINT UNIQUE KEY (col) with no name, then DROP CONSTRAINT IF EXISTS col", my,
 			"CREATE TABLE c (id INT, pid INT, CONSTRAINT c_pk PRIMARY KEY (id), CONSTRAINT UNIQUE KEY (pid));\n" +
 				"ALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
-			// Marked before this change too: in a CREATE TABLE body the item is
-			// cut at its UNIQUE head (the missing-comma recovery), so the unique
-			// index is kept without a name and the bare CONSTRAINT left over
-			// marks the table unreduced; the unnamed unique then marks it here.
+			// Same fingerprint as before ADR 0098, for a different reason: the
+			// item is no longer cut at its UNIQUE head (which left a bare
+			// CONSTRAINT that marked the table unreduced); it is the unnamed
+			// unique, as in its bare twin, that makes the drop unresolved.
 			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk= drop"}},
 		{"mysql ADD CONSTRAINT PRIMARY KEY (col) with no name, then DROP CONSTRAINT IF EXISTS `PRIMARY`", my,
 			"CREATE TABLE d (id INT, x INT);\nALTER TABLE d ADD CONSTRAINT PRIMARY KEY (id);\nALTER TABLE d DROP CONSTRAINT IF EXISTS `PRIMARY`;\n", verdictMarks,
-			// Before, the keyword PRIMARY was recorded as the index's name, so the
-			// quoted name PRIMARY "proved" that no key-backed constraint carried it.
-			map[string]string{"d": "cols=id,x pk= idx=id fk= drop"}},
+			// The primary key is in the model now (before ADR 0098 it was a plain
+			// index on id). It has no recorded name, so a drop of PRIMARY marks.
+			map[string]string{"d": "cols=id,x pk=id idx= fk= drop"}},
 		{"mysql ADD CONSTRAINT FOREIGN KEY with no name, then DROP CONSTRAINT IF EXISTS the generated name", my,
 			"CREATE TABLE p (id INT PRIMARY KEY);\nCREATE TABLE e (id INT, pid INT, CONSTRAINT e_pk PRIMARY KEY (id));\n" +
 				"ALTER TABLE e ADD CONSTRAINT FOREIGN KEY (pid) REFERENCES p (id);\nALTER TABLE e DROP CONSTRAINT IF EXISTS e_ibfk_1;\n", verdictMarks,
-			map[string]string{"e": "cols=id,pid pk=id idx=pid fk= drop"}},
+			// The foreign key is in the model now (before ADR 0098: a plain index
+			// on pid and no foreign key); unnamed, it could carry the name.
+			map[string]string{"e": "cols=id,pid pk=id idx= fk=pid>p.id drop"}},
 		{"mysql CONSTRAINT CHECK with no name, then DROP CONSTRAINT IF EXISTS the generated name", my,
-			"CREATE TABLE f (id INT, n INT, CONSTRAINT f_pk PRIMARY KEY (id), CONSTRAINT CHECK (n > 0));\nALTER TABLE f DROP CONSTRAINT IF EXISTS f_chk_1;\n", verdictMarks,
-			// The CHECK body is not reduced (the table is already marked unreduced,
-			// as before); the drop now adds the drop reason.
-			map[string]string{"f": "cols=id,n pk=id idx= fk= drop"}},
+			"CREATE TABLE f (id INT, n INT, CONSTRAINT f_pk PRIMARY KEY (id), CONSTRAINT CHECK (n > 0));\nALTER TABLE f DROP CONSTRAINT IF EXISTS f_chk_1;\n", verdictNoEffect,
+			// Was "marks". The CHECK is read as its bare twin `CHECK (n > 0)`: a
+			// recognized constraint the model carries no object for, so the
+			// table is proven and a drop that could only name it changes nothing
+			// the model holds — as after the bare twin.
+			map[string]string{"f": "cols=id,n pk=id idx= fk= proven"}},
 		{"mysql nameless constraint, then DROP CONSTRAINT without IF EXISTS", my, myNamelessBase +
 			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nALTER TABLE c DROP CONSTRAINT pid;\n", verdictMarks,
-			// Marked before this change too: an unresolved name without IF EXISTS
-			// always marks.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+			// An unresolved name without IF EXISTS always marks.
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id drop"}},
 		{"mariadb nameless constraint, then DROP INDEX IF EXISTS col ON table", my, myNamelessBase +
 			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nDROP INDEX IF EXISTS pid ON c;\n", verdictMarks,
-			// Marked before this change too: the statement names its table and the
-			// name does not resolve.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+			// The statement names its table and the name does not resolve.
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id drop"}},
 		{"mysql ADD CONSTRAINT UNIQUE KEY name (col) with no symbol, then DROP INDEX name ON table", my, myNamelessBase +
-			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY uq_pid (pid);\nDROP INDEX uq_pid ON c;\n", verdictMarks,
-			// The index name written after KEY is not recorded either, as before
-			// this change: the object it is attached to is the mis-reduced one.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY uq_pid (pid);\nDROP INDEX uq_pid ON c;\n", verdictRemoves,
+			// Was "marks": the index name written after KEY is recorded now, as in
+			// the bare twin, so the drop removes exactly that index.
+			map[string]string{"c": "cols=id,pid pk=id idx= fk=pid>p.id proven"}},
 		{"mysql nameless constraint, then DROP INDEX of the keyword quoted as a name", my, myNamelessBase +
 			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nDROP INDEX `UNIQUE` ON c;\n", verdictMarks,
-			// The kind keyword is never recorded as a name. Before this change it
-			// was, and this drop removed the index on pid by it.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
+			// The kind keyword is never recorded as a name, so the quoted name
+			// UNIQUE resolves to nothing; the table is named, so it marks.
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id drop"}},
 		{"mysql nameless constraint, then a named foreign key dropped by its name", my, myNamelessBase +
 			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nALTER TABLE c DROP CONSTRAINT c_p_fk;\n", verdictRemoves,
-			// A name that resolves to exactly one recorded object still removes
-			// exactly it, nameless neighbour or not.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk= proven"}},
+			// A name that resolves to exactly one recorded object removes exactly
+			// it; the unique (plain before ADR 0098) stays.
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk= proven"}},
 		{"mysql nameless constraint, table renamed away and back, then DROP CONSTRAINT IF EXISTS", my, myNamelessBase +
 			"ALTER TABLE c ADD CONSTRAINT UNIQUE KEY (pid);\nRENAME TABLE c TO c2;\nRENAME TABLE c2 TO c;\nALTER TABLE c DROP CONSTRAINT IF EXISTS pid;\n", verdictMarks,
-			// The fact travels with the table, not with its name.
-			map[string]string{"c": "cols=id,pid pk=id idx=pid fk=pid>p.id drop"}},
-		{"pg nameless CHECK (shared code path), then DROP INDEX IF EXISTS naming no table", pg,
-			"CREATE TABLE f (id INT PRIMARY KEY, n INT, CONSTRAINT CHECK (n > 0));\nDROP INDEX IF EXISTS f_gone;\n", verdictMarks,
-			// Not valid PostgreSQL (it requires a name after CONSTRAINT); the code
-			// path is shared by every dialect, so the rule holds in each. Before,
-			// no table held an unnamed index, so the drop was only declared.
-			map[string]string{"f": "cols=id,n pk=id idx= fk= drop"}},
-		{"tsql nameless constraint (shared code path), then DROP CONSTRAINT IF EXISTS", ts,
+			// The unnamed unique travels with the table, not with its name.
+			map[string]string{"c": "cols=id,pid pk=id idx=u:pid fk=pid>p.id drop"}},
+		{"pg nameless CHECK (every dialect reads it), then DROP INDEX IF EXISTS naming no table", pg,
+			"CREATE TABLE f (id INT PRIMARY KEY, n INT, CONSTRAINT CHECK (n > 0));\nDROP INDEX IF EXISTS f_gone;\n", verdictDeclared,
+			// Not valid PostgreSQL (it requires a name after CONSTRAINT); every
+			// dialect reads the form as its bare twin (ADR 0098). Was "marks":
+			// the table no longer counts as holding a constraint of unknown
+			// shape, no table holds an unnamed index, so the drop is only
+			// declared — as after `CHECK (n > 0)`.
+			map[string]string{"f": "cols=id,n pk=id idx= fk= proven"}},
+		{"tsql nameless constraint (every dialect reads it), then DROP CONSTRAINT IF EXISTS", ts,
 			"CREATE TABLE g (id INT CONSTRAINT g_pk PRIMARY KEY, x INT);\nALTER TABLE g ADD CONSTRAINT UNIQUE (x);\nALTER TABLE g DROP CONSTRAINT IF EXISTS g_never;\n", verdictMarks,
-			// Not valid T-SQL either; same shared path.
-			map[string]string{"g": "cols=id,x pk=id idx= fk= drop"}},
+			// Not valid T-SQL either; read as `ADD UNIQUE (x)`: the unique is in
+			// the model now (before ADR 0098 nothing was added and the table was
+			// marked unreduced), unnamed, so it could carry the name.
+			map[string]string{"g": "cols=id,x pk=id idx=u:x fk= drop"}},
 
 		// Negative fixtures: these must NOT change.
 		{"mysql CONSTRAINT with an ordinary name, then DROP CONSTRAINT IF EXISTS unknown", my, myNamelessBase +

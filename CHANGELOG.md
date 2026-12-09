@@ -15,6 +15,22 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **A constraint written with no name after `CONSTRAINT` is read as the constraint it is.**
+  MySQL and MariaDB accept a constraint whose name is omitted, as in `ALTER TABLE t ADD
+  CONSTRAINT FOREIGN KEY (c) REFERENCES p (id)`, `CONSTRAINT UNIQUE KEY (c)` or
+  `CONSTRAINT PRIMARY KEY (id)`. The SQL parser read the kind keyword as the constraint's
+  name, so on `ALTER TABLE … ADD` the foreign key, the uniqueness or the primary key became a
+  plain index and the missing-index, duplicate-index and missing-primary-key items reasoned
+  over a schema the database does not have; in a `CREATE TABLE` body the table was marked
+  as not reduced instead. In a file with CRLF or CR line endings, a line break right after
+  `CONSTRAINT` made the `ALTER TABLE … ADD` item a column named `CONSTRAINT`, the key lost
+  and the table proven. Such a constraint is now read exactly as the same statement without
+  the word `CONSTRAINT` — on `ALTER TABLE … ADD`, in a `CREATE TABLE` body and at column
+  level, under every dialect, with any whitespace between the two words, a CRLF or CR line
+  break included — and the names already recorded for the table are kept, so a
+  later drop resolves as it does against that statement. A quoted keyword or a name that only
+  starts with one (`uniqueness`) stays a name. What still differs from that reading is
+  declared in `db.sqlddl-drop-index-and-constraint`. See ADR 0098.
 - **A foreign key written inline with no column list no longer ends the MCP server.** In
   every release from `v0.2.5` on, a SQL migration with a column like `pid INT REFERENCES p`
   — a reference to `p`'s primary key with no referenced column list, in `CREATE TABLE` or
@@ -25,8 +41,9 @@ All notable changes to codefit are documented here. The format is based on
   The inline form is now read exactly as the table-level `FOREIGN KEY (pid) REFERENCES p`
   is, so the foreign key is in the audited schema and the missing-index item fires on it.
   Such a quoted name is still read only up to that character, inline and table-level alike
-  (`"order-items"` is read as `order`), and its `CREATE TABLE` is reported as a statement that
-  could not be reduced. The limits of that reading are declared in `db.sqlddl-dialect-limits`
+  (`"order-items"` is read as `order`). Its `CREATE TABLE`, when it is among the scanned files,
+  is reported as a statement that could not be reduced; a migration that only references such
+  a table gets the foreign key to the shortened name and nothing is reported. The limits of that reading are declared in `db.sqlddl-dialect-limits`
   (item 17).
 - **A tool whose code panics now answers an error instead of ending the server.** Every
   registered tool goes through one recovery point: a Go panic while the tool's handler runs is
@@ -95,9 +112,7 @@ All notable changes to codefit are documented here. The format is based on
   one recorded object of the state just before it, removes exactly that object. When the
   name does not resolve, or could belong to more than one table — an auto-generated name codefit does not derive, a name no
   migration created, MySQL's `ALTER TABLE … DROP PRIMARY KEY | FOREIGN KEY | INDEX | KEY`,
-  a name two or more recorded objects match only ignoring case, any unresolved drop, `IF EXISTS` included, on a table holding a
-  MySQL/MariaDB constraint written with no name after `CONSTRAINT` (whose reduction is
-  unchanged and still loses its uniqueness, key or foreign key) — the table it can affect is marked structure-not-proven under a new
+  a name two or more recorded objects match only ignoring case — the table it can affect is marked structure-not-proven under a new
   reason (a `DROP INDEX` that no table could hold is only declared), and on such a table the
   rules that read indexes, keys or foreign keys as present (DB-011a, DB-011b, DB-051, and
   the code×schema cross DB-010/DB-013 in `codefit-scan-all`) abstain alongside the ones

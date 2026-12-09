@@ -14,23 +14,23 @@ import (
 	sdb "github.com/codefit-cli/codefit/internal/sensors/db"
 )
 
-// A CONSTRAINT WRITTEN WITH NO NAME (S5, ADR 0094; raised by a review of the
-// first commit of this change and confirmed with the real sensor).
+// A CONSTRAINT WRITTEN WITH NO NAME (S5, ADR 0094; S6c, ADR 0098).
 //
 // MySQL and MariaDB let the symbol after CONSTRAINT be omitted:
 // `ADD CONSTRAINT UNIQUE KEY (c)`, `ADD CONSTRAINT FOREIGN KEY (…) REFERENCES …`,
-// `ADD CONSTRAINT PRIMARY KEY (…)`, `CONSTRAINT CHECK (…)`. The reader takes
-// the token after CONSTRAINT as the name, so it took the kind keyword as the
-// name and reduced the rest as something else (`UNIQUE KEY (pid)` became a
-// plain, non-unique index). That mis-reduction is older than ADR 0094 and is
-// deliberately NOT fixed here.
+// `ADD CONSTRAINT PRIMARY KEY (…)`, `CONSTRAINT CHECK (…)`. Before ADR 0098 the
+// reader took the kind keyword as the name and reduced the rest as something
+// else (`UNIQUE KEY (pid)` became a plain, non-unique index); ADR 0094 made such
+// a table count as holding a constraint any DROP could be naming, so a later
+// `DROP CONSTRAINT IF EXISTS <name>` was never judged to name nothing.
 //
-// What ADR 0094 made worse, and what these tests pin: the table holds a
-// constraint whose name the reader never established, so a later
-// `DROP CONSTRAINT IF EXISTS <name>` cannot be judged to name nothing. Before
-// the fix, such a drop was counted as provably empty, the table stayed proven
-// with an index the database no longer has, and the migration file that held
-// the drop was declared as fully accounted for.
+// Since ADR 0098 the form is reduced as its bare twin — the same statement
+// without the word CONSTRAINT — so the unique index IS unique, and a later drop
+// behaves exactly as after the bare twin. The full census of forms is in
+// nameless_constraint_test.go; these tests keep the sequences the ADR 0094
+// review found, with their verdicts updated to the bare twin's: an unnamed
+// unique still makes a drop of a name codefit does not derive unresolved
+// (marks), and an index name written in the statement is recorded and resolves.
 //
 // Every test here drives the REAL sensor over the parser production builds:
 // `.codefit.yaml` says `database.type: mysql`, and schemasource.ParserForPaths
@@ -40,9 +40,8 @@ import (
 
 // namelessInit is a parent and a child whose constraints all carry a name, so
 // before the nameless constraint arrives nothing on child could carry a name
-// codefit did not record. child_pid_ix sits on the same column the
-// mis-reduced index lands on, so a rule that still reads child's indexes
-// reports a duplicate pair.
+// codefit did not record. child_pid_ix sits on the same column the nameless
+// unique lands on, so a rule that still reads child's indexes reports a pair.
 const namelessInit = "CREATE TABLE `parent` (`id` INT, CONSTRAINT `parent_pk` PRIMARY KEY (`id`));\n" +
 	"CREATE TABLE `child` (`id` INT, `pid` INT, CONSTRAINT `child_pk` PRIMARY KEY (`id`),\n" +
 	"  CONSTRAINT `child_parent_fk` FOREIGN KEY (`pid`) REFERENCES `parent` (`id`));\n" +
@@ -125,12 +124,13 @@ func TestDrop_NamelessConstraintFixturesTakeTheMySQLPath(t *testing.T) {
 	}
 }
 
-// The three sequences the review found, each on the MySQL path: a constraint
-// written with no name, then an IF EXISTS drop of the name MySQL would have
-// given it. The table must end marked by the unresolved-drop reason, keep
-// every object it held (a mark never removes), carry the drop with its
-// position, be named in the note, and be read by no rule that reads an index,
-// a key or a foreign key as present.
+// The sequences the ADR 0094 review found, each on the MySQL path: a
+// constraint written with no name, then an IF EXISTS drop of the name MySQL
+// would have given it. The unnamed unique the bare twin holds could carry that
+// name, so the table must end marked by the unresolved-drop reason, keep every
+// object it held (a mark never removes), carry the drop with its position, be
+// named in the note, and be read by no rule that reads an index, a key or a
+// foreign key as present.
 func TestDrop_NamelessConstraintThenIfExistsDropMarksTheTable(t *testing.T) {
 	cases := []struct {
 		name, add, drop string
@@ -141,9 +141,6 @@ func TestDrop_NamelessConstraintThenIfExistsDropMarksTheTable(t *testing.T) {
 		{"UNIQUE KEY (col), dropped by the column's name",
 			"ALTER TABLE `child` ADD CONSTRAINT UNIQUE KEY (`pid`);\n",
 			"ALTER TABLE `child` DROP CONSTRAINT IF EXISTS `pid`;\n", `DROP CONSTRAINT IF EXISTS "pid"`},
-		{"UNIQUE KEY name (col), dropped by that name",
-			"ALTER TABLE `child` ADD CONSTRAINT UNIQUE KEY `uq_pid` (`pid`);\n",
-			"ALTER TABLE `child` DROP CONSTRAINT IF EXISTS `uq_pid`;\n", `DROP CONSTRAINT IF EXISTS "uq_pid"`},
 		{"UNIQUE INDEX (col), dropped by the column's name",
 			"ALTER TABLE `child` ADD CONSTRAINT UNIQUE INDEX (`pid`);\n",
 			"ALTER TABLE `child` DROP CONSTRAINT IF EXISTS `pid`;\n", `DROP CONSTRAINT IF EXISTS "pid"`},
@@ -162,7 +159,7 @@ func TestDrop_NamelessConstraintThenIfExistsDropMarksTheTable(t *testing.T) {
 			}
 			tb := modelTable(t, r, "child")
 			if tb.StructureProven() || !tb.MayHoldDroppedStructure() || !strings.Contains(tb.Note, unresolvedDropReason) {
-				t.Fatalf("child proven=%v drop-marked=%v note=%q: a drop that may name the nameless constraint counted as naming nothing",
+				t.Fatalf("child proven=%v drop-marked=%v note=%q: a drop that may name the unnamed unique counted as naming nothing",
 					tb.StructureProven(), tb.MayHoldDroppedStructure(), tb.Note)
 			}
 			var carried bool
@@ -176,14 +173,14 @@ func TestDrop_NamelessConstraintThenIfExistsDropMarksTheTable(t *testing.T) {
 				t.Fatalf("child does not carry the drop with its position: %+v", tb.Unreduced)
 			}
 			// A mark never removes: the primary key, the foreign key, the
-			// stale index from the nameless constraint and child_pid_ix stay.
+			// unique from the nameless constraint and child_pid_ix stay.
 			if strings.Join(tb.PrimaryKey, ",") != "id" || len(tb.ForeignKeys) != 1 ||
-				strings.Join(indexColumnSets(tb), ";") != "pid;pid" {
-				t.Fatalf("child pk=%v fks=%d indexes=%v, want pk=id, one foreign key, indexes [pid pid]",
+				strings.Join(indexColumnSets(tb), ";") != "pid;unique:pid" {
+				t.Fatalf("child pk=%v fks=%d indexes=%v, want pk=id, one foreign key, indexes [pid unique:pid]",
 					tb.PrimaryKey, len(tb.ForeignKeys), indexColumnSets(tb))
 			}
 			if p := modelTable(t, r, "parent"); !p.StructureProven() {
-				t.Fatalf("parent marked (%q): only child holds the nameless constraint", p.Note)
+				t.Fatalf("parent marked (%q): only child holds the unnamed unique", p.Note)
 			}
 			if !strings.Contains(r.Note, unresolvedDropReason) || !strings.Contains(r.Note, "child") {
 				t.Fatalf("the note does not name child and the reason: %q", r.Note)
@@ -203,13 +200,30 @@ func TestDrop_NamelessConstraintThenIfExistsDropMarksTheTable(t *testing.T) {
 	}
 }
 
-// The previous behaviour, pinned: with no DROP, the symbol-less forms are
-// reduced exactly as before this change — including the mis-reduction (the
-// uniqueness is lost and the index is plain), which stays deliberately. The
-// table is proven, so the duplicate index on pid is reported, and nothing else.
-// This is the output the head before the change gave, captured through the
-// same entry point.
-func TestDrop_NamelessConstraintWithoutADropIsReducedAsBefore(t *testing.T) {
+// Before ADR 0098 this sequence marked: the index name written after KEY was
+// not recorded. Read as its bare twin `ADD UNIQUE KEY uq_pid (pid)`, the name
+// is recorded, so the drop resolves and removes exactly that index; the table
+// stays proven and the file is declared as one of resolved drops.
+func TestDrop_NamelessConstraintWithAnIndexNameIsDroppedByThatName(t *testing.T) {
+	r := configuredAudit(t, "mysql", map[string]string{
+		"V1__init.sql": namelessInit + "ALTER TABLE `child` ADD CONSTRAINT UNIQUE KEY `uq_pid` (`pid`);\n",
+		"V2__drop.sql": "ALTER TABLE `child` DROP CONSTRAINT IF EXISTS `uq_pid`;\n",
+	})
+	tb := modelTable(t, r, "child")
+	if !tb.StructureProven() || tb.Note != "" {
+		t.Fatalf("child proven=%v note=%q, want proven: the drop names the recorded index", tb.StructureProven(), tb.Note)
+	}
+	if strings.Join(tb.PrimaryKey, ",") != "id" || len(tb.ForeignKeys) != 1 ||
+		strings.Join(indexColumnSets(tb), ";") != "pid" {
+		t.Fatalf("child pk=%v fks=%d indexes=%v, want pk=id, one foreign key, only child_pid_ix",
+			tb.PrimaryKey, len(tb.ForeignKeys), indexColumnSets(tb))
+	}
+}
+
+// With no DROP, the symbol-less forms are reduced as their bare twin: the
+// unique index on pid is unique (before ADR 0098 it was a plain index, a
+// duplicate of child_pid_ix). The table is proven.
+func TestDrop_NamelessConstraintWithoutADropIsReducedAsTheBareTwin(t *testing.T) {
 	for _, add := range []string{
 		"ALTER TABLE `child` ADD CONSTRAINT UNIQUE KEY (`pid`);\n",
 		"ALTER TABLE `child` ADD CONSTRAINT UNIQUE KEY `uq_pid` (`pid`);\n",
@@ -219,11 +233,11 @@ func TestDrop_NamelessConstraintWithoutADropIsReducedAsBefore(t *testing.T) {
 			r := configuredAudit(t, "mysql", map[string]string{"V1__init.sql": namelessInit + add})
 			tb := modelTable(t, r, "child")
 			if !tb.StructureProven() || tb.Note != "" || len(tb.Unreduced) != 0 {
-				t.Fatalf("child proven=%v note=%q unreduced=%+v, want proven as before", tb.StructureProven(), tb.Note, tb.Unreduced)
+				t.Fatalf("child proven=%v note=%q unreduced=%+v, want proven", tb.StructureProven(), tb.Note, tb.Unreduced)
 			}
 			if strings.Join(tb.PrimaryKey, ",") != "id" || len(tb.ForeignKeys) != 1 ||
-				strings.Join(indexColumnSets(tb), ";") != "pid;pid" {
-				t.Fatalf("child pk=%v fks=%d indexes=%v, want pk=id, one foreign key, indexes [pid pid] (the mis-reduction, unchanged)",
+				strings.Join(indexColumnSets(tb), ";") != "pid;unique:pid" {
+				t.Fatalf("child pk=%v fks=%d indexes=%v, want pk=id, one foreign key, indexes [pid unique:pid]",
 					tb.PrimaryKey, len(tb.ForeignKeys), indexColumnSets(tb))
 			}
 			if got := strings.Join(findingIDs(r), ","); got != "" {
@@ -235,12 +249,18 @@ func TestDrop_NamelessConstraintWithoutADropIsReducedAsBefore(t *testing.T) {
 			if r.Note != wantNamelessNoDropNote {
 				t.Fatalf("note changed:\n got  %q\n want %q", r.Note, wantNamelessNoDropNote)
 			}
+			twin := configuredAudit(t, "mysql", map[string]string{"V1__init.sql": namelessInit + strings.Replace(add, "CONSTRAINT ", "", 1)})
+			if got, want := strings.Join(surfaceCategories(r), ",")+"|"+strings.Join(findingIDs(r), ",")+"|"+r.Note,
+				strings.Join(surfaceCategories(twin), ",")+"|"+strings.Join(findingIDs(twin), ",")+"|"+twin.Note; got != want {
+				t.Fatalf("not the bare twin's answer:\n got  %q\n twin %q", got, want)
+			}
 		})
 	}
 }
 
-// Captured on the head before this change (986ffc9) through configuredAudit.
+// The bare twin's answer, also checked live above: no duplicate pair any more
+// (the unique index and child_pid_ix are not duplicates), no finding, no note.
 const (
-	wantNamelessNoDropSurface = "db-duplicate-index,db-no-timestamps,db-no-timestamps"
+	wantNamelessNoDropSurface = "db-no-timestamps,db-no-timestamps"
 	wantNamelessNoDropNote    = ""
 )
