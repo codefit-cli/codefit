@@ -8,10 +8,13 @@ import (
 
 // textEdit is one named edit of the REAL text of a file the lock reads. The
 // anchor must occur exactly `count` times (1 when zero), so an edit whose
-// anchor moved fails instead of measuring an unedited file.
+// anchor moved fails instead of measuring an unedited file. With `through`
+// set, the edit replaces the span from `old` to the end of the first `through`
+// after it (count must then be 1).
 type textEdit struct {
 	path     string
 	old, new string
+	through  string
 	count    int
 }
 
@@ -34,6 +37,14 @@ func applyEdits(t *testing.T, base map[string]string, edits ...textEdit) map[str
 				e.path, e.old, got, n)
 		}
 		edited := strings.Replace(src, e.old, e.new, n)
+		if e.through != "" {
+			start := strings.Index(src, e.old)
+			end := strings.Index(src[start:], e.through)
+			if n != 1 || end < 0 {
+				t.Fatalf("%s: span from %q through %q not found once; this case would measure nothing", e.path, e.old, e.through)
+			}
+			edited = src[:start] + e.new + src[start+end+len(e.through):]
+		}
 		if edited == src {
 			t.Fatalf("%s: the edit did not change the text; this case would measure nothing", e.path)
 		}
@@ -65,7 +76,11 @@ const (
 	ciCrossCompileName = "      - name: cross-compile (release build tags, every release target)\n"
 	ciCrossCompileEnv  = "        env:\n          CGO_ENABLED: \"0\"\n        run: |\n          for target"
 	ciTestJobName      = "    name: test & build\n"
-	ciSelfAuditRun     = "run: go test -run TestSelfAudit ./internal/sensors/security/"
+	ciSelfAuditRun     = "run: go test -count=1 -run TestSelfAudit ./internal/sensors/security/"
+	ciUntaggedName     = "      - name: cross-compile (no build tags, as go install builds)\n"
+	ciUntaggedLinux    = "          GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/codefit\n"
+	ciUntaggedWindows  = "          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/codefit\n"
+	ciUntaggedEnv      = "        env:\n          CGO_ENABLED: \"0\"\n        run: |\n          GOOS=linux"
 	ciPullRequest      = "  pull_request:\n    branches: [main]\n"
 	ciSetupGoTest      = "      - uses: actions/setup-go@v5\n        with:\n          go-version: \"1.26.11\"\n          cache: true\n"
 	relTestName        = "      - name: go test (release build tags)\n"
@@ -181,6 +196,34 @@ func TestLockCatchesNeutralisingEdits(t *testing.T) {
 			[]textEdit{{path: ciPath, old: ciSetupGoTest, new: strings.Replace(ciSetupGoTest, "actions/setup-go@v5", "example/setup-go@v5", 1)}},
 			"go-version", []string{ciPath, `job "test"`, "no actions/setup-go step"}},
 
+		// R1 and R2: the self-audit runs uncached; the untagged cross-compile
+		// builds both targets, with no tags and CGO off.
+		{"R1 the self-audit without -count=1",
+			[]textEdit{{path: ciPath, old: ciSelfAuditRun, new: "run: go test -run TestSelfAudit ./internal/sensors/security/"}},
+			"gated-command", []string{ciPath, `job "test"`, `"self-audit (codefit audits its own code)"`, "required command missing"}},
+		{"R2 the untagged cross-compile step removed",
+			[]textEdit{{path: ciPath, old: ciUntaggedName, through: ciUntaggedWindows + "\n", new: ""}},
+			"gated-command", []string{ciPath, `job "test"`, `"cross-compile (no build tags, as go install builds)"`, "required command missing"}},
+		{"R2 the untagged cross-compile drops windows/amd64",
+			[]textEdit{{path: ciPath, old: ciUntaggedWindows, new: ""}},
+			"gated-command", []string{ciPath, `job "test"`, `"cross-compile (no build tags, as go install builds)"`}},
+		{"R2 the untagged cross-compile drops linux/arm64",
+			[]textEdit{{path: ciPath, old: ciUntaggedLinux, new: ""}},
+			"gated-command", []string{ciPath, `job "test"`, `"cross-compile (no build tags, as go install builds)"`}},
+		{"R2 the untagged cross-compile carries the release tags",
+			[]textEdit{{path: ciPath, old: ciUntaggedLinux, new: strings.Replace(ciUntaggedLinux, "go build", `go build -tags "$RELEASE_TAGS"`, 1)}},
+			"gated-command", []string{ciPath, `job "test"`, `"cross-compile (no build tags, as go install builds)"`}},
+		{"R2 the untagged cross-compile carries an empty -tags",
+			[]textEdit{{path: ciPath, old: ciUntaggedWindows, new: strings.Replace(ciUntaggedWindows, "go build", `go build -tags ""`, 1)}},
+			"gated-command", []string{ciPath, `job "test"`, `"cross-compile (no build tags, as go install builds)"`}},
+		{"R2 the untagged cross-compile loops over a variable",
+			[]textEdit{{path: ciPath, old: ciUntaggedLinux + ciUntaggedWindows,
+				new: "          for target in $UNTAGGED_TARGETS; do\n            GOOS=\"${target%/*}\" GOARCH=\"${target#*/}\" go build -o /dev/null ./cmd/codefit\n          done\n"}},
+			"gated-command", []string{ciPath, `job "test"`, `"cross-compile (no build tags, as go install builds)"`}},
+		{"R2 the untagged cross-compile without CGO_ENABLED=0",
+			[]textEdit{{path: ciPath, old: ciUntaggedEnv, new: "        run: |\n          GOOS=linux"}},
+			"cgo-off", []string{ciPath, `job "test"`, `"cross-compile (no build tags, as go install builds)"`, "CGO_ENABLED"}},
+
 		// Controls that were already red before this change, kept red.
 		{"C01 RELEASE_TAGS value drifts from .goreleaser.yaml",
 			[]textEdit{{path: ciPath, old: "  RELEASE_TAGS: grammar_subset,grammar_subset_typescript,grammar_subset_tsx\n  RELEASE_TARGETS", new: "  RELEASE_TAGS: grammar_subset\n  RELEASE_TARGETS"}},
@@ -203,6 +246,9 @@ func TestLockCatchesNeutralisingEdits(t *testing.T) {
 		{"C07 the release test runs with CGO on",
 			[]textEdit{{path: releasePath, old: relTestEnv, new: strings.Replace(relTestEnv, `"0"`, `"1"`, 1)}},
 			"publish-after-tests", []string{releasePath, `job "goreleaser"`, "CGO_ENABLED"}},
+		{"C08 a literal tag list on a step that is not gated",
+			[]textEdit{{path: ciPath, old: "        run: go build ./...\n", new: "        run: go build -tags grammar_subset ./...\n"}},
+			"tags-only-via-env", []string{ciPath, `job "test"`, `"build without CGO"`}},
 	}
 	for _, c := range cases {
 		t.Run(c.id, func(t *testing.T) {

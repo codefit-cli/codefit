@@ -37,6 +37,11 @@ const (
 	releaseTestLine = "go test -count=1 " + tagsFlagUse + " ./..."
 )
 
+// untaggedTargets are built without build tags, the way `go install …@latest`
+// builds, one command per target written out (a loop over an empty variable
+// builds nothing and passes).
+var untaggedTargets = []string{"linux/arm64", "windows/amd64"}
+
 // lockSourcePaths is every file the lock reads. The lock parses them from text
 // (parseLockInputs), so the table tests can feed it the real text with one edit.
 var lockSourcePaths = []string{goreleaserPath, makefilePath, goModPath, ciPath, releasePath}
@@ -83,8 +88,10 @@ func TestWorkflowsPassTagsOnlyThroughTheEnv(t *testing.T) { expectRuleHolds(t, "
 
 // TestCIRunsTheReleaseBuildPath: on every PR and push to main, CI vets, tests
 // (-count=1) and builds the release entry point for every release target, all
-// under the release tags and with CGO off, the way goreleaser builds. Each gated
-// command is matched as the whole run block, never as a substring.
+// under the release tags and with CGO off, the way goreleaser builds; builds
+// linux/arm64 and windows/amd64 with no tags, the way `go install` builds; and
+// runs the self-audit uncached. Each gated command is matched as the whole run
+// block, never as a substring.
 func TestCIRunsTheReleaseBuildPath(t *testing.T) {
 	expectRuleHolds(t, "gated-command")
 	expectRuleHolds(t, "cgo-off")
@@ -301,12 +308,24 @@ func gatedSteps(in lockInputs) []gatedStep {
 			`GOOS="${target%/*}" GOARCH="${target#*/}" go build ` + tagsFlagUse + " -o /dev/null " + main,
 			"done",
 		}, true},
+		{ciPath, ci, "cross-compile (no build tags, as go install builds)", untaggedBuildLines(main), true},
 		{ciPath, ci, "self-audit (codefit audits its own code)", []string{
-			"go test -run TestSelfAudit ./internal/sensors/security/",
+			"go test -count=1 -run TestSelfAudit ./internal/sensors/security/",
 		}, false},
 		{releasePath, publishNeeds, "go vet (release build tags)", []string{releaseVetLine}, false},
 		{releasePath, publishNeeds, "go test (release build tags)", []string{releaseTestLine}, true},
 	}
+}
+
+// untaggedBuildLines is the untagged cross-compile: CGO off from the step env,
+// no -tags flag at all, one build per target, output discarded.
+func untaggedBuildLines(main string) []string {
+	var lines []string
+	for _, target := range untaggedTargets {
+		goos, goarch, _ := strings.Cut(target, "/")
+		lines = append(lines, fmt.Sprintf("GOOS=%s GOARCH=%s go build -o /dev/null %s", goos, goarch, main))
+	}
+	return lines
 }
 
 func checkGatedCommands(in lockInputs, r *lockReport) {

@@ -15,6 +15,14 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **CI again compiles `./cmd/codefit` for `linux/arm64` and `windows/amd64` the way
+  `go install …@latest` builds it, and runs the self-audit uncached.** Since `v0.3.0-alpha.2`
+  CI built those targets only under the release build tags, so a file that compiled only
+  without them, on one target, would have reached `go install` users with every check green.
+  A new `test & build` step builds both targets with `CGO_ENABLED=0` and no build tags, one
+  command per target. The self-audit step now runs with `-count=1`: setup-go restores the
+  build cache, and a cached pass is not a pass of the tree under test. The CI lock test fails
+  if either is removed or weakened. Job and check names are unchanged.
 - **The CI lock test (`internal/release`) fails when a workflow edit would let a gate pass
   without running.** It read only the workflow-level env and matched step commands by
   substring, so twenty neutralising edits to `ci.yml` and `release.yml` left it green: a

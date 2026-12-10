@@ -10,7 +10,9 @@
 // targets once, in a workflow-level env, and the lock fails when that copy drifts
 // from .goreleaser.yaml (or from the Makefile TAGS the goreleaser comment says to
 // keep in sync), when a workflow step stops using it, or when the release job can
-// publish without a passing test job in front of it.
+// publish without a passing test job in front of it. CI also builds ./cmd/codefit
+// for linux/arm64 and windows/amd64 with no build tags, the way `go install`
+// builds it, and runs the self-audit with -count=1; the lock holds both.
 //
 // The lock also fails when a workflow edit would let a gate pass without running
 // (measured on main 11246c8: twenty such edits left the earlier lock green). Each
