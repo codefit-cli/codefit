@@ -20,9 +20,14 @@ import (
 // rendered buckets. Affirmed endpoints are pinned through any budget (R2 of the
 // response-budget spec), so the critical's endpoint is rendered even at one
 // byte and that mutation survives this test. It is caught instead where the
-// rendered buckets and the complete result really diverge — the baseline
-// filter (TestScanAllBlocked_AcceptedCriticalStillBlocksToday) and the
-// severity re-weighting (TestScanAllBlocked_NegativeFixtures).
+// rendered buckets and the complete result really diverge, re-measured for S2
+// (ADR 0100), which made an accepted critical unblock and so retired the test
+// that used to catch it here: an acknowledgement the baseline filter honours
+// but that is not a valid acceptance
+// (TestAcceptance_T8_InvalidHandWrittenAcceptanceDoesNotUnblock, and
+// TestAcceptance_T14_ContradictoryDuplicatesDoNotUnblock with the accepted
+// entry last), and the severity re-weighting
+// (TestScanAllBlocked_NegativeFixtures).
 //
 // The fixture is budgetFixture (mixed buckets) plus one synthetic
 // credential-shaped literal in a non-route file: layer 1 affirms it critical.

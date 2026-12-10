@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/codefit-cli/codefit/internal/config"
+	"github.com/codefit-cli/codefit/internal/core/baseline"
 	auditctx "github.com/codefit-cli/codefit/internal/core/context"
 	"github.com/codefit-cli/codefit/internal/core/coverage"
 	"github.com/codefit-cli/codefit/internal/core/findings"
@@ -31,7 +32,8 @@ type ScanRequest struct {
 
 // ScanResponse is the deterministic + surface result over the project (the §11
 // contract): flat findings and surface, the dimension score, and whether the
-// project is blocked (an unconsented critical security finding).
+// project is blocked (a critical security finding no valid acceptance in
+// .codefit-baseline covers — ADR 0100).
 // Scope declares how much of the project this result describes. It is ALWAYS
 // present, so `blocked: false` is never read as a wider claim than it is.
 type ScanResponse struct {
@@ -39,7 +41,15 @@ type ScanResponse struct {
 	Surface  []findings.SurfaceItem `json:"surface"`
 	Score    int                    `json:"score"`
 	Blocked  bool                   `json:"blocked"`
-	Scope    ScopeBlock             `json:"scope"`
+	// Accepted names the security findings an acceptance in .codefit-baseline
+	// covers, which therefore neither block nor lower `score` (ADR 0100). Absent
+	// when none is accepted.
+	Accepted *AcceptedBlock `json:"accepted,omitempty"`
+	// BaselineError is present only when .codefit-baseline exists and could not
+	// be read: no acceptance was applied (fail closed, ADR 0100 rule 7). A
+	// missing file is not an error and leaves it absent.
+	BaselineError string     `json:"baseline_error,omitempty"`
+	Scope         ScopeBlock `json:"scope"`
 	// SurfaceCoverage declares which of surface.ProviderCategories this
 	// language's provider mapped and which it did not (R2,
 	// docs/specs/declared-partial-language-exposure.md): a project whose
@@ -75,9 +85,21 @@ type ScanResponse struct {
 // flat findings + surface. A thin adapter: it resolves the provider, runs the
 // sensor (the deterministic rules + the surface queries, already wired there),
 // and returns its result — no detection logic lives here.
+//
+// The baseline is loaded ONCE and that one load serves both the registered
+// authz helpers and the acceptances (ADR 0100). A file that cannot be read is
+// not fatal here, as before: the scan runs with the built-in helpers only,
+// marks nothing accepted, and says so in `baseline_error`. The acceptances are
+// applied AFTER the sensor returns — never inside it, so the finding cache
+// stores no acceptance — and `score` and `blocked` are computed from the
+// marked findings with the same scoring functions the sensor uses.
 func HandleScanSecurity(req ScanRequest) (ScanResponse, error) {
 	scp := scope.Of(req.ChangedFiles)
-	helpers := recognizedHelpers(req.Root, req.Language)
+	prev, loadErr := baseline.Load(filepath.Join(req.Root, baseline.Name))
+	var helpers []string
+	if loadErr == nil {
+		helpers = prev.RecognizedAuthzHelpers(req.Language)
+	}
 	res, err := runSecurity(req.Root, req.Language, helpers, scp)
 	if err != nil {
 		return ScanResponse{}, err
@@ -86,11 +108,20 @@ func HandleScanSecurity(req ScanRequest) (ScanResponse, error) {
 	if err := block.Validate(); err != nil {
 		return ScanResponse{}, err
 	}
+	var accepted []baseline.Acceptance
+	baselineErr := ""
+	if loadErr == nil {
+		accepted = baseline.MarkAccepted(prev, res.Findings)
+	} else {
+		baselineErr = baselineUnreadableNote(loadErr)
+	}
 	return ScanResponse{
 		Findings:                   res.Findings,
 		Surface:                    res.Surface,
-		Score:                      res.Score,
+		Score:                      scoring.DimensionScore(res.Findings),
 		Blocked:                    scoring.IsBlocked(res.Findings),
+		Accepted:                   acceptedBlockFor(accepted, 0),
+		BaselineError:              baselineErr,
 		Scope:                      block,
 		SurfaceCoverage:            surfaceCoverageFor(req.Language),
 		RecognizedAuthzHelpers:     nonNilStrings(helpers),

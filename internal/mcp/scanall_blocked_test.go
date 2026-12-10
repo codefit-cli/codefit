@@ -244,8 +244,29 @@ func TestScanAllBlocked_SecurityNotMeasuredIsNull(t *testing.T) {
 	}
 }
 
-// Parity — for the same input, scan-all's `blocked` equals scan-security's,
-// across both outcomes. Both are the real handlers over the same files on disk.
+// assertScanAllMatchesScanSecurity is THE parity assertion between the two
+// tools, folded here from the three copies that compared `blocked` alone: for
+// the same files, scan-all's `blocked` equals scan-security's, and scan-all's
+// score.by_dimension.security equals scan-security's `score`. Since S2 (ADR
+// 0100) both values move with an acceptance, and a tool that applied it alone
+// would fail here. Callers pass fixtures with no agent verdict: a security
+// `vulnerable` verdict reaches scan-all's score only, by design.
+func assertScanAllMatchesScanSecurity(t *testing.T, all mcp.ScanAllResponse, sec mcp.ScanResponse) {
+	t.Helper()
+	if all.Blocked == nil || *all.Blocked != sec.Blocked {
+		got, _ := json.Marshal(all.Blocked)
+		t.Errorf("scan-all blocked = %s, scan-security blocked = %v over the same files", got, sec.Blocked)
+	}
+	score := all.Score.ByDimension[findings.DimensionSecurity]
+	if score == nil || *score != sec.Score {
+		got, _ := json.Marshal(score)
+		t.Errorf("scan-all score.by_dimension.security = %s, scan-security score = %d over the same files", got, sec.Score)
+	}
+}
+
+// Parity — for the same input, scan-all's `blocked` and security score equal
+// scan-security's, across both outcomes. Both are the real handlers over the
+// same files on disk.
 func TestScanAllBlocked_ParityWithScanSecurity(t *testing.T) {
 	cases := map[string]map[string]string{
 		"with a critical": {
@@ -261,24 +282,23 @@ func TestScanAllBlocked_ParityWithScanSecurity(t *testing.T) {
 	for name, files := range cases {
 		t.Run(name, func(t *testing.T) {
 			root := writeProj(t, files)
-			secBlocked, _ := scanSecurityBlocked(t, root, "typescript", nil)
-			_, top := scanAllWire(t, mcp.ScanAllRequest{Root: root, Language: "typescript"})
-			got := wireBlocked(t, top)
-			if got == nil || *got != secBlocked {
-				t.Errorf("scan-all `blocked` = %s, scan-security `blocked` = %v over the same files",
-					top["blocked"], secBlocked)
+			sec, err := mcp.HandleScanSecurity(mcp.ScanRequest{Root: root, Language: "typescript"})
+			if err != nil {
+				t.Fatalf("HandleScanSecurity: %v", err)
 			}
+			resp, top := scanAllWire(t, mcp.ScanAllRequest{Root: root, Language: "typescript"})
+			wireBlocked(t, top) // an ABSENT key reports as the absence defect first
+			assertScanAllMatchesScanSecurity(t, resp, sec)
 		})
 	}
 }
 
-// Declared limit, locked — TODAY's semantics, which S2 (a separate task) will
-// change in both tools at once: a critical a human ACCEPTED in the baseline still
-// blocks, in scan-all exactly as in scan-security. Nothing in production sets
-// Finding.Baselined or Finding.Suppressed, so scoring.IsBlocked never sees the
-// acceptance. This test exists so that change is made on purpose and in both
-// tools, never by scan-all drifting on its own.
-func TestScanAllBlocked_AcceptedCriticalStillBlocksToday(t *testing.T) {
+// S2 (ADR 0100) — a critical accepted with codefit-baseline-accept no longer
+// blocks, in scan-all exactly as in scan-security, and the security score of
+// both stops counting it. Until S2 this test locked the opposite (both still
+// blocked: nothing in production set Finding.Baselined); it flips here, in both
+// tools at once, which is the change it existed to force being made on purpose.
+func TestScanAllBlocked_AcceptedCriticalUnblocksInBoth(t *testing.T) {
 	root := writeProj(t, map[string]string{
 		".codefit.yaml":   tsYAMLNoDB,
 		"app/x/route.ts":  cleanRoute,
@@ -300,7 +320,7 @@ func TestScanAllBlocked_AcceptedCriticalStillBlocksToday(t *testing.T) {
 		t.Fatalf("probe broken: the first scan-all tracked nothing in src/lib/keys.ts: %+v", list.Items)
 	}
 	if _, err := mcp.HandleBaselineAccept(mcp.BaselineAcceptRequest{
-		Root: root, Fingerprints: fps, Reason: "synthetic fixture: accepted by a human in this test",
+		Root: root, Fingerprints: fps, Reason: "synthetic fixture: accepted in this test",
 	}); err != nil {
 		t.Fatalf("HandleBaselineAccept: %v", err)
 	}
@@ -309,12 +329,16 @@ func TestScanAllBlocked_AcceptedCriticalStillBlocksToday(t *testing.T) {
 	if resp.Baseline.Acknowledged == 0 {
 		t.Fatalf("probe broken: the accepted item is not reported acknowledged: %+v", resp.Baseline)
 	}
-	secBlocked, _ := scanSecurityBlocked(t, root, "typescript", nil)
-	got := wireBlocked(t, top)
-	if got == nil || !*got || !secBlocked {
-		t.Errorf("an accepted critical: scan-all `blocked` = %s, scan-security `blocked` = %v; today both "+
-			"must still be true (S2 changes both together, never one)", top["blocked"], secBlocked)
+	sec, err := mcp.HandleScanSecurity(mcp.ScanRequest{Root: root, Language: "typescript"})
+	if err != nil {
+		t.Fatalf("HandleScanSecurity: %v", err)
 	}
+	got := wireBlocked(t, top)
+	if got == nil || *got || sec.Blocked {
+		t.Errorf("an accepted critical: scan-all `blocked` = %s, scan-security `blocked` = %v; both must be "+
+			"false (S2 changes both together, never one)", top["blocked"], sec.Blocked)
+	}
+	assertScanAllMatchesScanSecurity(t, resp, sec)
 }
 
 // Negative fixtures — real inputs that must NOT set `blocked`, each with the
