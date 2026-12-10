@@ -889,8 +889,11 @@ the doc comment on `ScanAllResponse.Blocked`.
 scan-all counted the item `acknowledged` and named it nowhere. Now one function
 (`baseline.MarkAccepted`) marks every security finding a valid acceptance covers, in both
 tools at once: it stops blocking and stops lowering the security score, and both answers
-name it in an `accepted` block. Invalid or contradictory acceptances and an unreadable
-baseline fail closed. `TestScanAllBlocked_AcceptedCriticalUnblocksInBoth` replaces the test
+count it in an `accepted` block (scan-all names at most 10 and counts the rest under
+`withheld`). Invalid acceptances and an unreadable baseline fail closed. Contradictory
+duplicate entries fail closed only until the next scan-all save, which keeps the last entry
+for a fingerprint: an unaccepted entry followed by an accepted one then becomes a valid
+acceptance — a declared limit. `TestScanAllBlocked_AcceptedCriticalUnblocksInBoth` replaces the test
 that locked the old behaviour. What it does not do — database findings, consent in
 `.codefit.yaml`, verifying who called accept — is declared in ADR 0100 and in
 [`docs/guide/tools.md`](guide/tools.md#accepted-findings).

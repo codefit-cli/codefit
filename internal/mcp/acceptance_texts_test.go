@@ -51,3 +51,43 @@ func TestAcceptance_T9_AcceptAnswerAndTextsStateTheConsequence(t *testing.T) {
 		}
 	}
 }
+
+// Every agent-facing text that says what ends an acceptance must say that a
+// space ADDED or REMOVED between two tokens ends it (measured:
+// TestAcceptance_GapRemovedEndsTheAcceptance, TestAcceptance_GapAddedEndsTheAcceptance),
+// and none may imply that every whitespace-only edit keeps it.
+func TestAcceptance_TextsSayAGapAddedOrRemovedEndsTheAcceptance(t *testing.T) {
+	root, acked := scenarioAcceptedCritical(t)
+	resp, err := mcp.HandleBaselineAccept(mcp.BaselineAcceptRequest{
+		Root: root, Fingerprints: []string{acked[0].Fingerprint}, Reason: reasonText,
+	})
+	if err != nil {
+		t.Fatalf("HandleBaselineAccept: %v", err)
+	}
+	secAcc, allAcc := runBoth(t, root, nil).accepted(t)
+	if secAcc == nil || allAcc == nil {
+		t.Fatalf("probe broken: no `accepted` block over an accepted critical: %+v / %+v", secAcc, allAcc)
+	}
+	skill, err := scaffold.RenderSkill(scaffold.ProjectInfo{Name: "x", Language: "typescript"})
+	if err != nil {
+		t.Fatalf("RenderSkill: %v", err)
+	}
+	texts := map[string]string{
+		"the accept answer":                   resp.Note,
+		"scan-security's `accepted.note`":     secAcc.Note,
+		"scan-all's `accepted.note`":          allAcc.Note,
+		"codefit-scan-security's description": toolDescription(t, string(mcp.ToolScanSecurity)),
+		"codefit-scan-all's description":      toolDescription(t, string(mcp.ToolScanAll)),
+		"the generated skill":                 string(skill),
+	}
+	for source, text := range texts {
+		if !strings.Contains(text, "adding or removing one space between two tokens") {
+			t.Errorf("%s does not say that adding or removing one space between two tokens ends the acceptance", source)
+		}
+		for _, misleading := range []string{"not only its whitespace", "beyond its whitespace"} {
+			if strings.Contains(text, misleading) {
+				t.Errorf("%s still says %q, which implies every whitespace-only edit keeps the acceptance", source, misleading)
+			}
+		}
+	}
+}

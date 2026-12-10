@@ -101,8 +101,10 @@ Read ` + "`blocked`" + ` before you call anything clean:
   score, and is named under ` + "`accepted`" + ` (fingerprint, rule, current severity, file, every line,
   reason, date; ` + "`count`" + ` is complete, ` + "`withheld`" + ` declares any acceptance not printed). An
   acceptance with a blank reason, a ` + "`by`" + ` other than ` + "`human`" + `, or a contradicting duplicate
-  entry is ignored. Editing the line's text (not only its whitespace), or moving or renaming
-  its file, ends the acceptance.
+  entry is ignored. Editing the line ends the acceptance, even
+  adding or removing one space between two tokens (as a formatter may), and so does moving
+  or renaming its file; indentation, trailing whitespace and the whitespace inside an
+  existing gap do not.
   When you report ` + "`blocked: false`" + `, name what ` + "`accepted`" + ` lists: it is not blocking because it
   was accepted, not because it is gone.
 
@@ -287,7 +289,8 @@ manages it and reports a delta — act on what's new:
   in the conversation (a false positive or accepted debt), with its ` + "`fingerprint`" + ` and the
   developer's reason — NEVER accept an item on your own. Tell the developer the consequence
   first: an accepted security finding stops blocking and stops lowering the score in later
-  scans, until the line's text is edited or its file moved. codefit cannot verify who called the tool — it records ` + "`by: human`" + ` whoever
+  scans, until the line is edited (even one space added or removed between two tokens) or
+  its file moved. codefit cannot verify who called the tool — it records ` + "`by: human`" + ` whoever
   did — so the discipline is yours. Only items in the baseline can be accepted: a new item
   on an endpoint the budget withheld is not there until a response names it.
 - After a refactor, items the fix removed appear in ` + "`baseline.gone_candidates`" + `. Confirm with a

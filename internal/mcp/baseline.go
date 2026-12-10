@@ -679,7 +679,9 @@ type BaselineAcceptRequest struct {
 // acceptance does on later scans and what codefit cannot know about it.
 const acceptNoteFormat = "Accepted %d item(s) with reason %q. On later scans, an accepted security finding stops " +
 	"blocking and stops lowering the score in codefit-scan-security and codefit-scan-all, and is listed under " +
-	"`accepted` in both answers — until its line's text is edited beyond its whitespace or its file is moved or renamed. codefit cannot verify " +
+	"`accepted` in both answers — until its line is edited (even adding or removing one space between two tokens; " +
+	"indentation, trailing whitespace and the whitespace inside an existing gap do not count) or its file is moved " +
+	"or renamed. codefit cannot verify " +
 	"who called this tool: the acceptance is recorded in .codefit-baseline as `by: human` whoever called it."
 
 // BaselineAcceptResponse reports which fingerprints were acknowledged.

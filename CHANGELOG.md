@@ -25,10 +25,13 @@ All notable changes to codefit are documented here. The format is based on
   acceptances, is not cut by the byte budget, and declares any it does not print.
   `scan-security` also marks each accepted finding `baselined: true`. An acceptance with a
   blank reason, a `by` other than `human`, or a contradicting duplicate entry for the same
-  fingerprint accepts nothing; if `.codefit-baseline` exists but cannot be read,
+  fingerprint accepts nothing (a duplicate only until the next `scan-all` save, which keeps the
+  last entry; see ADR 0100); if `.codefit-baseline` exists but cannot be read,
   `scan-security` applies no acceptance and says so in `baseline_error` (`scan-all` errors as
-  before). The acceptance follows the line: identical lines in one file share it, and editing
-  the line's text (not only its whitespace) or moving or renaming its file loses it. Database findings are not affected. The
+  before). The acceptance follows the line: identical lines in one file share it; moving it
+  within its file or changing indentation, trailing whitespace or the whitespace inside an
+  existing gap keeps it; any other edit — even adding or removing one space between two
+  tokens — or moving or renaming its file loses it. Database findings are not affected. The
   accept answer no longer calls the record a human decision: it states the consequence and that
   the caller is not verified. Answers over a project with no acceptance, whose `.codefit-baseline`
   is missing or readable, are unchanged. See ADR 0100.

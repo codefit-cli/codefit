@@ -97,7 +97,9 @@ rule over the run's security findings, so for the same files they agree:
 - **An agent's verdict never moves it.** A recorded `vulnerable` verdict lowers the score; it
   does not block.
 - **`false` never hides an accepted critical.** A critical that does not block because it
-  was accepted is named in the answer's `accepted` block.
+  was accepted is counted in the answer's `accepted` block. `scan-security` names every
+  acceptance; `scan-all` names at most 10 and counts the rest under `withheld`
+  (`codefit-baseline-list` with filter `acknowledged` lists them all).
 - codefit **informs**; it has no power over your git. Whether `blocked` stops a commit is
   your policy, not codefit's.
 
@@ -128,16 +130,27 @@ then carry an `accepted` block — absent when nothing is accepted:
 - What counts as accepted: the finding's fingerprint matches a `.codefit-baseline` entry
   whose acceptance has a non-blank reason and `by: human`, and **every** entry with that
   fingerprint is accepted. A blank reason, another `by`, or a contradicting duplicate entry
-  accepts nothing. An item the baseline only **tracks** is not accepted and still blocks.
+  accepts nothing — until the next `scan-all` saves the baseline, which keeps only the **last**
+  entry for a fingerprint: an unaccepted entry followed by an accepted one becomes one valid
+  acceptance and later scans stop blocking; the opposite order keeps blocking. An item the
+  baseline only **tracks** is not accepted and still blocks.
 - **Fail closed.** If `.codefit-baseline` exists but cannot be read, `scan-all` answers an
   error (as before) and `scan-security` keeps answering, applies no acceptance, and says so in
   `baseline_error`. A missing file is not an error: nothing is accepted.
 - **It follows the line.** The fingerprint is the rule, the file and the line's text, without
   the line number. So identical lines in one file share one acceptance, including a copy added
-  later; moving the line within its file, or re-indenting or re-spacing it, keeps it; a line deleted and written again identically is still
-  accepted until its item is pruned; **any other edit to the line's text, or moving or renaming
-  its file, loses the acceptance** and it blocks again. A finding accepted while it was not critical stays
-  accepted if configuration later makes it critical; the block shows the current severity.
+  later. Moving the line within its file keeps it, and so does changing **how much** whitespace
+  sits where the line already had a gap: indentation, trailing whitespace, a tab for a space, a
+  wider or narrower gap. A line deleted and written again identically is still accepted until
+  its item is pruned. **Any other edit to the line loses the acceptance — including adding a
+  space where there was none or removing one, as a formatter may — and so does moving or
+  renaming its file**: the finding counts and blocks again until it is accepted again. A
+  finding accepted while it was not critical stays accepted if configuration later makes it
+  critical (`test_severity: keep` on a test path); the block shows the current severity.
+- **Only the reported line is fingerprinted.** For a finding whose value sits on a following
+  line (a high-severity TypeScript finding written over two lines), changing that value keeps
+  the acceptance. A critical comes only from a credential matched on a single line, so this
+  cannot unblock a critical.
 - **Who called accept is not known.** codefit records `by: human` whoever calls the tool; the
   skill tells the agent to accept only what the developer explicitly asked to accept, and to
   say what it does.

@@ -748,20 +748,74 @@ func TestAcceptance_MovedLineKeepsTheAcceptance(t *testing.T) {
 	}
 }
 
-// Declared behaviour stated in the docs — the fingerprint collapses
-// whitespace, so re-indenting the accepted line, or changing only how much
-// whitespace separates its words, keeps the acceptance; any other edit to its
-// text ends it (T4).
-func TestAcceptance_ReindentedLineKeepsTheAcceptance(t *testing.T) {
-	root, acked := scenarioAcceptedCritical(t)
-	writeFile(t, root, "src/lib/keys.ts", "    export   const vendorToken =   \""+syntheticKey+"\";\n")
+// Declared behaviour stated in the docs — the fingerprint collapses each run of
+// whitespace to one space and trims the line's ends (strings.Fields). So
+// changing HOW MUCH whitespace sits where the accepted line already had a gap
+// keeps the acceptance: indentation, a trailing space, a tab instead of a
+// space, a wider gap. Adding a gap where there was none, or removing one, does
+// NOT keep it (TestAcceptance_GapRemovedEndsTheAcceptance,
+// TestAcceptance_GapAddedEndsTheAcceptance); any other edit to the text ends it
+// too (T4).
+func TestAcceptance_MoreOrLessWhitespaceInAnExistingGapKeepsTheAcceptance(t *testing.T) {
+	// credentialLine is `export const vendorToken = "<key>";`.
+	kept := map[string]string{
+		"indentation":    "    " + credentialLine,
+		"trailing space": strings.TrimSuffix(credentialLine, "\n") + "   \n",
+		"tab for space":  "export\tconst vendorToken\t= \"" + syntheticKey + "\";\n",
+		"wider gaps":     "export   const vendorToken =   \"" + syntheticKey + "\";\n",
+	}
+	for name, line := range kept {
+		t.Run(name, func(t *testing.T) {
+			root, acked := scenarioAcceptedCritical(t)
+			writeFile(t, root, "src/lib/keys.ts", line)
+			a := runBoth(t, root, nil)
+			if !hasFinding(a.sec.Findings, "SEC-001", findings.SeverityCritical, "src/lib/keys.ts") {
+				t.Fatalf("probe broken: the rewritten credential is not a critical SEC-001: %+v", a.sec.Findings)
+			}
+			assertBlockedAndScore(t, a, false, 100)
+			assertNoSilentCritical(t, a)
+			secAcc, allAcc := a.accepted(t)
+			for tool, acc := range map[string]*acceptedWire{"scan-security": secAcc, "scan-all": allAcc} {
+				if acc == nil || len(acc.Items) != 1 || acc.Items[0].Fingerprint != acked[0].Fingerprint {
+					t.Errorf("%s: %s must keep the acceptance, got %+v", tool, name, acc)
+				}
+			}
+		})
+	}
+}
+
+// assertAcceptanceEnded asserts that the rewritten accepted line counts and
+// blocks again in BOTH tools, and that neither answer carries an `accepted`
+// block.
+func assertAcceptanceEnded(t *testing.T, root string) {
+	t.Helper()
 	a := runBoth(t, root, nil)
 	if !hasFinding(a.sec.Findings, "SEC-001", findings.SeverityCritical, "src/lib/keys.ts") {
-		t.Fatalf("probe broken: the re-indented credential is not a critical SEC-001: %+v", a.sec.Findings)
+		t.Fatalf("probe broken: the rewritten credential is not a critical SEC-001: %+v", a.sec.Findings)
 	}
-	assertBlockedAndScore(t, a, false, 100)
+	assertBlockedAndScore(t, a, true, 80)
 	assertNoSilentCritical(t, a)
-	if secAcc, _ := a.accepted(t); secAcc == nil || secAcc.Items[0].Fingerprint != acked[0].Fingerprint {
-		t.Errorf("re-indenting must keep the acceptance, got %+v", secAcc)
+	if secAcc, allAcc := a.accepted(t); secAcc != nil || allAcc != nil {
+		t.Errorf("the acceptance must end, yet an `accepted` block is present: scan-security %+v / scan-all %+v", secAcc, allAcc)
 	}
+}
+
+// Declared behaviour stated in the docs — REMOVING a gap between two tokens
+// (as a formatter may do) changes the fingerprint: the acceptance ends and the
+// critical blocks again until it is accepted again.
+func TestAcceptance_GapRemovedEndsTheAcceptance(t *testing.T) {
+	root, _ := scenarioAcceptedCritical(t)
+	// `vendorToken = "…"` becomes `vendorToken="…"`.
+	writeFile(t, root, "src/lib/keys.ts", "export const vendorToken=\""+syntheticKey+"\";\n")
+	assertAcceptanceEnded(t, root)
+}
+
+// Declared behaviour stated in the docs — ADDING a gap where the accepted line
+// had none changes the fingerprint: the acceptance ends and the critical blocks
+// again until it is accepted again.
+func TestAcceptance_GapAddedEndsTheAcceptance(t *testing.T) {
+	root, _ := scenarioAcceptedCritical(t)
+	// `"…";` becomes `"…" ;`.
+	writeFile(t, root, "src/lib/keys.ts", "export const vendorToken = \""+syntheticKey+"\" ;\n")
+	assertAcceptanceEnded(t, root)
 }

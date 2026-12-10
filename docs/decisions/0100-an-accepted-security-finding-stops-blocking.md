@@ -21,7 +21,7 @@ Facts the decision rests on, from the census taken before it:
 
 - The only producer of a critical today is the layer-1 credential rule SEC-001.
 - A finding's fingerprint is a hash of `security/<rule>`, the file and the line's text with
-  its whitespace collapsed — no line number.
+  each run of whitespace collapsed to one space and its ends trimmed — no line number.
 - `HandleScanSecurity` held no baseline object and passed through the sensor's own score;
   scan-all already loaded the baseline once and failed on a load error.
 - The opt-in finding cache stores the sensor's findings; its key does not include the
@@ -79,6 +79,10 @@ The rules:
    baseline could not be read so no acceptance was applied. A blank reason, a `by` other than
    `human`, or contradictory duplicate entries accept nothing. None of these is ever read as
    "everything accepted". A missing baseline file is not an error: nothing is accepted.
+   **Known limit:** contradictory duplicates fail closed only until the next scan-all saves the
+   baseline. The save keeps the last entry for a fingerprint (behaviour already on `fc2f36b`),
+   so an unaccepted entry followed by an accepted one becomes one valid acceptance after one
+   save, and later scans stop blocking; the opposite order stays blocked.
 8. **The accept tool**: its answer says what the acceptance does on later scans, that codefit
    cannot verify who called the tool, and that the record lives in `.codefit-baseline`. The
    stored format does not change: no new field, `by: human` is still what is written.
@@ -94,9 +98,15 @@ The rules:
 - The acceptance follows the line, not the severity: a finding accepted while it was not
   critical stays accepted if configuration later makes it critical, and the block shows the
   current severity.
-- Editing the accepted line's text, or moving or renaming its file, loses the acceptance: it
-  blocks again. The fingerprint collapses whitespace, so re-indenting or re-spacing the line,
-  and moving it within its file, keep it.
+- Moving the accepted line within its file keeps the acceptance, and so does changing how much
+  whitespace sits where the line already had a gap (indentation, trailing whitespace, a tab for
+  a space, a wider or narrower gap). Any other edit to the line loses it — including adding a
+  space where there was none or removing one, as a formatter may — and so does moving or
+  renaming its file: the finding counts and blocks again until it is accepted again.
+- Only the reported line is fingerprinted. For a finding whose value sits on a following line
+  (a high-severity TypeScript finding written over two lines), changing that value keeps the
+  acceptance. A critical comes only from a credential matched on a single line, so this cannot
+  unblock a critical.
 - An accepted database finding does not change the database score.
 - `codefit-scan-endpoint` applies no baseline state: an accepted finding appears there
   unmarked.
@@ -112,7 +122,9 @@ The rules:
   With no acceptance it equals the sensor's own score, so those answers do not change.
 - Every answer over a project with no acceptance and a readable or missing baseline is
   byte-identical to `fc2f36b`; the differential that checks it is recorded with the change.
-- `blocked: false` beside a critical now always comes with that critical named in `accepted`.
+- `blocked: false` beside a critical now always comes with that critical counted in
+  `accepted`: scan-security names every acceptance; scan-all names at most 10 and counts the
+  rest under `withheld`.
 - The mutation "`blocked` recomputed from the rendered buckets" used to be caught by the test
   that locked the old behaviour. It is now caught by the invalid and contradictory acceptance
   tests (acknowledged in the buckets, not accepted) and by the severity re-weighting fixtures.
