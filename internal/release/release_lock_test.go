@@ -61,6 +61,7 @@ var lockChecks = []lockCheck{
 	{"publish-after-tests", checkPublishOnlyAfterTests},
 	{"release-env-scope", checkReleaseEnvOnlyAtWorkflowLevel},
 	{"goflags", checkNoGOFLAGS},
+	{"go-env", checkNoGoEnvFile},
 	{"continue-on-error", checkNoContinueOnError},
 	{"if", checkNoIf},
 	{"trigger", checkCITriggers},
@@ -445,20 +446,43 @@ func checkReleaseEnvOnlyAtWorkflowLevel(in lockInputs, r *lockReport) {
 // checkNoGOFLAGS: GOFLAGS adds flags to every go command in its scope (tags,
 // -run, -count), none of which the gated command lines show.
 func checkNoGOFLAGS(in lockInputs, r *lockReport) {
-	const why = "GOFLAGS adds flags no gated command line shows (-tags, -run, -count); the lock forbids it at every level"
+	reportEnvKey(in, r, "GOFLAGS", "GOFLAGS adds flags no gated command line shows (-tags, -run, -count); the lock forbids it at every level")
+}
+
+// goEnvWrite matches a `go env -w` command line (`go env NAME` only reads).
+var goEnvWrite = regexp.MustCompile(`\bgo\s+env\b.*\s-w\b`)
+
+// checkNoGoEnvFile: `go env -w` writes the Go env file, and GOENV points the go
+// command at another one; either sets GOFLAGS, or any go variable, for every
+// later go command without a YAML key the goflags check reads.
+func checkNoGoEnvFile(in lockInputs, r *lockReport) {
+	reportEnvKey(in, r, "GOENV", "GOENV points the go command at another Go env file, which can set GOFLAGS for every later go command")
+	for _, path := range workflowPaths {
+		in.workflows[path].eachStep(func(job string, i int, step workflowStep) {
+			for _, line := range runLines(step.Run) {
+				if goEnvWrite.MatchString(line) {
+					r.add(stepWhere(path, job, i, step), "runs %q; go env -w writes the Go env file, which sets that variable for every later go command", line)
+				}
+			}
+		})
+	}
+}
+
+// reportEnvKey reports key wherever a workflow sets it: workflow, job or step env.
+func reportEnvKey(in lockInputs, r *lockReport, key, why string) {
 	for _, path := range workflowPaths {
 		wf := in.workflows[path]
-		if _, ok := wf.Env["GOFLAGS"]; ok {
-			r.add(path+" env GOFLAGS", "%s", why)
+		if _, ok := wf.Env[key]; ok {
+			r.add(path+" env "+key, "%s", why)
 		}
 		for _, job := range wf.jobNames() {
-			if _, ok := wf.Jobs[job].Env["GOFLAGS"]; ok {
-				r.add(jobWhere(path, job)+" env GOFLAGS", "%s", why)
+			if _, ok := wf.Jobs[job].Env[key]; ok {
+				r.add(jobWhere(path, job)+" env "+key, "%s", why)
 			}
 		}
 		wf.eachStep(func(job string, i int, step workflowStep) {
-			if _, ok := step.Env["GOFLAGS"]; ok {
-				r.add(stepWhere(path, job, i, step)+" env GOFLAGS", "%s", why)
+			if _, ok := step.Env[key]; ok {
+				r.add(stepWhere(path, job, i, step)+" env "+key, "%s", why)
 			}
 		})
 	}

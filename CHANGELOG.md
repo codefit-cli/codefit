@@ -25,15 +25,19 @@ All notable changes to codefit are documented here. The format is based on
   if either is removed or weakened. Job and check names are unchanged.
 - **The CI lock test (`internal/release`) fails when a workflow edit would let a gate pass
   without running.** It read only the workflow-level env and matched step commands by
-  substring, so twenty neutralising edits to `ci.yml` and `release.yml` left it green: a
-  job- or step-level `RELEASE_TAGS`, `GOFLAGS`, `continue-on-error`, `if:`, `-run NONE` or
-  `|| true` on a gated command, a removed `pull_request` trigger or a `paths` filter, a
-  `go-version-file` in place of the Go version. Each of these is now red, with a message naming
-  the workflow, the job, the step or key and the rule; every gated command must be the whole
-  run block, exactly. The forms it still does not catch are declared in
-  `internal/release/doc.go` (among them the Makefile cross-compile list, a `shell:` or
-  `working-directory:` override, and a variable exported through `$GITHUB_ENV`), and a test
-  fails if one of them starts being caught without moving to the caught list.
+  substring. A census of twenty neutralising edits left it green: nineteen to `ci.yml` and
+  `release.yml` (a job- or step-level `RELEASE_TAGS`, `GOFLAGS`, `continue-on-error`, `if:`,
+  `-run NONE` or `|| true` on a gated command, a removed `pull_request` trigger or a `paths`
+  filter, a `go-version-file` in place of the Go version) and one to the `Makefile`
+  cross-compile list. The nineteen workflow edits are now red, and so are `GOENV` at any level
+  and `go env -w` in any step, which set `GOFLAGS` through the Go env file. Each red message
+  names the workflow, the job, the step or key and the rule; every gated command must be the
+  whole run block, exactly. The forms measured as still not caught are declared in
+  `internal/release/doc.go`, and a test fails if one of them starts being caught without
+  moving to the caught list. That list is not exhaustive: anything that changes the runner
+  outside the YAML keys and run blocks the lock reads (a `shell:` or `working-directory:`
+  override, a variable or `PATH` entry exported by an earlier step, a step that deletes the
+  test files) is out of its reach, as is the `Makefile` cross-compile list.
 - **A security finding accepted with `codefit-baseline-accept` stops blocking and stops lowering
   the security score, in `codefit-scan-security` and `codefit-scan-all`.** Until now nothing set
   `Finding.Baselined`, so after an accept both tools still answered `blocked: true` and score 80
