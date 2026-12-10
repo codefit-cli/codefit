@@ -77,15 +77,31 @@ jobs:
             GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "$RELEASE_TAGS" -o /dev/null ./cmd/codefit
           done
 
+      - name: cross-compile (no build tags, as go install builds)
+        # `go install …@latest` builds with no build tags (every grammar
+        # embedded), and the loop above builds only under the release tags. A
+        # file that compiles only without those tags, on one target, would reach
+        # go install users with every other step green. The two targets are
+        # written out, one command each: a loop over an empty or misspelled
+        # variable builds nothing and passes. No tags flag at all, not even an
+        # empty one. linux/amd64 is the untagged `build without CGO` step above.
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/codefit
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/codefit
+
       - name: self-audit (codefit audits its own code)
         # MCP-first: there is no audit CLI. The dogfooding gate is a Go
         # integration test that runs the real security sensor + Go provider over
         # codefit's own source and fails on any unconsented critical finding.
-        # Runs with CGO_ENABLED=0 — the mode codefit ships in. Race coverage of
-        # this test already happens in the `go test -race ./...` step above.
+        # Runs with CGO_ENABLED=0 — the mode codefit ships in — and -count=1:
+        # setup-go restores the build cache, and a cached pass is not a pass of
+        # this tree. Race coverage of this test already happens in the
+        # `go test -race ./...` step above.
         env:
           CGO_ENABLED: "0"
-        run: go test -run TestSelfAudit ./internal/sensors/security/
+        run: go test -count=1 -run TestSelfAudit ./internal/sensors/security/
 
   lint:
     name: golangci-lint
