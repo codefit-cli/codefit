@@ -89,5 +89,41 @@ func TestAcceptance_TextsSayAGapAddedOrRemovedEndsTheAcceptance(t *testing.T) {
 				t.Errorf("%s still says %q, which implies every whitespace-only edit keeps the acceptance", source, misleading)
 			}
 		}
+		assertEveryEditRuleIsQualified(t, source, text)
+	}
+}
+
+// keptWhitespaceQualifier is the qualifier every restatement of "an edit ends
+// the acceptance" must carry in the same sentence: without it the sentence says
+// that ANY edit ends it, which is false (TestAcceptance_MoreOrLessWhitespaceInAnExistingGapKeepsTheAcceptance).
+const keptWhitespaceQualifier = "indentation, trailing whitespace and the whitespace inside an existing gap"
+
+// editRuleMarkers are the phrasings a text uses to restate what ends an
+// acceptance. Matched lower-case, on whitespace-collapsed text, so a line wrap
+// in the rendered skill neither hides a restatement nor splits the qualifier.
+var editRuleMarkers = []string{"line is edited", "editing the line", "edit to the line", "between two tokens"}
+
+// assertEveryEditRuleIsQualified fails for every sentence of text that restates
+// the edit rule without keptWhitespaceQualifier — every restatement, not only
+// the first one.
+func assertEveryEditRuleIsQualified(t *testing.T, source, text string) {
+	t.Helper()
+	flat := strings.Join(strings.Fields(text), " ")
+	restatements := 0
+	for _, sentence := range strings.Split(flat, ". ") {
+		lower := strings.ToLower(sentence)
+		for _, marker := range editRuleMarkers {
+			if !strings.Contains(lower, marker) {
+				continue
+			}
+			restatements++
+			if !strings.Contains(sentence, keptWhitespaceQualifier) {
+				t.Errorf("%s restates what ends an acceptance without %q: %q", source, keptWhitespaceQualifier, sentence)
+			}
+			break
+		}
+	}
+	if restatements == 0 {
+		t.Errorf("probe broken: %s has no sentence matching %q", source, editRuleMarkers)
 	}
 }

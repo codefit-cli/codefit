@@ -211,8 +211,9 @@ manages it and reports a delta — act on what's new:
   in the conversation (a false positive or accepted debt), with its `fingerprint` and the
   developer's reason — NEVER accept an item on your own. Tell the developer the consequence
   first: an accepted security finding stops blocking and stops lowering the score in later
-  scans, until the line is edited (even one space added or removed between two tokens) or
-  its file moved. codefit cannot verify who called the tool — it records `by: human` whoever
+  scans, until the line is edited (even one space added or removed between two tokens;
+  indentation, trailing whitespace and the whitespace inside an existing gap do not count) or
+  its file moved or renamed. codefit cannot verify who called the tool — it records `by: human` whoever
   did — so the discipline is yours. Only items in the baseline can be accepted: a new item
   on an endpoint the budget withheld is not there until a response names it.
 - After a refactor, items the fix removed appear in `baseline.gone_candidates`. Confirm with a
