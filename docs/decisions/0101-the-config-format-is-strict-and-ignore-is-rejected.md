@@ -67,6 +67,9 @@ it. The rules:
    proven equal to `scoring.DefaultWeights()`'s keys.
 6. **The error reaches the agent as an error.** Every tool that reads the config answers a tool
    error, never a score or `blocked`.
+7. **`codefit init --force` does not go quiet.** It reads the config it replaces to report the
+   `schema_paths` it drops, and used to swallow a load error there. It now says, in its normal
+   output, that the old file could not be loaded and why, and still regenerates.
 
 ## Why
 

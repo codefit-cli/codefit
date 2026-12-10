@@ -150,6 +150,10 @@ in this version of codefit — nothing reads `ignore.paths` or `ignore.findings`
 hides no finding and unblocks nothing. Remove it. To stop a finding from blocking,
 accept it with `codefit-baseline-accept` (see [Accepted findings](tools.md#accepted-findings)).
 
+`codefit init --force` over a config codefit refuses says so in its report, with
+the same error, and still writes the new file — anything the old one set that the
+new one does not carry is gone, so compare the two before you commit.
+
 YAML anchors, aliases and merge keys keep working on declared keys. An anchor hosted
 on a key of its own (`defaults: &d …`) is an undeclared top-level key and is refused:
 put the anchor on the first declared key that uses it.

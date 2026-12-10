@@ -32,6 +32,11 @@ All notable changes to codefit are documented here. The format is based on
   keys no code reads, a second YAML document, unvalidated values — is declared in
   [ADR 0101](docs/decisions/0101-the-config-format-is-strict-and-ignore-is-rejected.md) and
   in [`docs/guide/getting-started.md`](docs/guide/getting-started.md#codefityaml-is-strict).
+- **`codefit init --force` says when the `.codefit.yaml` it replaces cannot be loaded, and
+  why.** It loads the old file to report the `database.schema_paths` the new one drops, and
+  swallowed a load error there; with the strict format a config that loaded before can fail at
+  that point, and the regenerated file would then have dropped its settings without a word. The
+  report now prints the loader's error under `Config:` and still regenerates the file.
 
 ### Fixed
 - **CI again compiles `./cmd/codefit` for `linux/arm64` and `windows/amd64` the way
