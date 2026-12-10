@@ -15,6 +15,23 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **A security finding accepted with `codefit-baseline-accept` stops blocking and stops lowering
+  the security score, in `codefit-scan-security` and `codefit-scan-all`.** Until now nothing set
+  `Finding.Baselined`, so after an accept both tools still answered `blocked: true` and score 80
+  while `scan-all` counted the item `acknowledged` and named it nowhere. Both answers now carry
+  an `accepted` block when something is accepted: the complete count, and per acceptance its
+  fingerprint, rule, current severity, file, every line it covers, reason and date, with a note
+  that codefit cannot verify who called the accept tool; in `scan-all` it prints at most 10
+  acceptances, is not cut by the byte budget, and declares any it does not print.
+  `scan-security` also marks each accepted finding `baselined: true`. An acceptance with a
+  blank reason, a `by` other than `human`, or a contradicting duplicate entry for the same
+  fingerprint accepts nothing; if `.codefit-baseline` exists but cannot be read,
+  `scan-security` applies no acceptance and says so in `baseline_error` (`scan-all` errors as
+  before). The acceptance follows the line: identical lines in one file share it, and editing
+  the line or moving or renaming its file loses it. Database findings are not affected. The
+  accept answer no longer calls the record a human decision: it states the consequence and that
+  the caller is not verified. Answers over a project with no acceptance, whose `.codefit-baseline`
+  is missing or readable, are unchanged. See ADR 0100.
 - **A SQL migration saved with Windows (CRLF) or classic Mac (CR) line endings is read as the
   same file with LF endings.** The SQL parser's word scans did not stop at a carriage return,
   so a keyword right before a line break was read with the carriage return glued to it. In a

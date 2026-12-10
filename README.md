@@ -168,8 +168,10 @@ app-level middleware or global guards. Three tiers, guarded by certainty:
 - a **question** goes quiet by itself once a scan's response has named it — one
   the response budget withheld comes back on the next scan — and comes back if
   its gap opens later;
-- an **affirmation** never does — it shows on every scan until a *human* accepts
-  it, with a written reason, committed next to the code;
+- an **affirmation** never does — it shows on every scan until it is accepted,
+  with a written reason, committed next to the code; an accepted security finding
+  then stops blocking and stops lowering the score, and every scan names it as
+  accepted;
 - an **agent's verdict** is recorded, always marked as the agent's, and silences
   **nothing**. Two agents that disagree keep *both* verdicts, and the item is
   raised as a conflict for a human. A confirmed problem that is still present in
@@ -184,8 +186,10 @@ The agent recommends. The human decides. That asymmetry is the whole design.
 - **Never edits your code.** The only file it writes is its own memory.
 - **Never touches your git.** It can report that something is blocking; whether
   that stops a commit is your policy, not the tool's power.
-- **Never decides for you.** Accepting anything requires a human and a written
-  reason, recorded with who and when.
+- **Never decides for you.** Accepting anything takes an explicit call with a
+  written reason, recorded with the date. The agent is told to accept only what
+  you asked it to accept, and codefit says plainly that it cannot verify who made
+  the call.
 - **Never claims "clean" about something it did not verify.** An unsupported
   language gets an error, not an empty report that looks like approval.
 

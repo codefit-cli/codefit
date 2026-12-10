@@ -871,7 +871,7 @@ through that env, or when the publishing job stops needing the test job.
    CHANGELOG `[0.2.10]` entry. Until then they resolved to `v0.2.9`, built with Go `1.25.12`;
    pre-releases do not move either pointer.
 
-### P0-17 — CLOSED, in part (`false-all-clears`, S1) — `codefit-scan-all` never carried the `blocked` its own description told agents to read — remaining half: accepting a critical does not unblock it, in either tool
+### P0-17 — CLOSED (`false-all-clears`, S1 and S2) — `codefit-scan-all` never carried the `blocked` its own description told agents to read, and accepting a critical did not unblock it in either tool
 
 **The defect.** The `codefit-scan-all` tool description and the skill `codefit init`
 generates both explained how to read `blocked` from a scan-all response; no scan-all
@@ -884,13 +884,16 @@ run's security findings — the call scan-security makes — and `null` when the
 dimension was not measured. Its census of response paths, and what it does not reflect, is
 the doc comment on `ScanAllResponse.Blocked`.
 
-**What remains.** The design says a critical accepted in the baseline, or consented, does
-not block. Nothing in production sets `Finding.Baselined` or `Finding.Suppressed`, so
-`scoring.IsBlocked` never sees an acceptance, and both tools keep reporting
-`blocked: true` after a human accepts. Fixing it changes `codefit-scan-security`'s output as
-well as scan-all's, so it is its own change (S2 of `false-all-clears`), made in both tools
-at once; `TestScanAllBlocked_AcceptedCriticalStillBlocksToday` locks today's behaviour until
-then, so the change cannot happen in one tool by accident.
+**The second half (S2, ADR 0100).** Nothing in production set `Finding.Baselined`, so after
+`codefit-baseline-accept` both tools still answered `blocked: true` and score 80, while
+scan-all counted the item `acknowledged` and named it nowhere. Now one function
+(`baseline.MarkAccepted`) marks every security finding a valid acceptance covers, in both
+tools at once: it stops blocking and stops lowering the security score, and both answers
+name it in an `accepted` block. Invalid or contradictory acceptances and an unreadable
+baseline fail closed. `TestScanAllBlocked_AcceptedCriticalUnblocksInBoth` replaces the test
+that locked the old behaviour. What it does not do — database findings, consent in
+`.codefit.yaml`, verifying who called accept — is declared in ADR 0100 and in
+[`docs/guide/tools.md`](guide/tools.md#accepted-findings).
 
 ---
 

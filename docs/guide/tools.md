@@ -11,9 +11,9 @@ codefit exposes its capabilities as MCP tools in three roles:
 
 | Tool | What it does |
 | --- | --- |
-| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reopened` — known surface shown again because its gap opened, see [Reopened surface](#reopened-surface) — and `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface), a per-dimension `score`, and `blocked` (the same gate `scan-security` reports — see [Reading `blocked`](#reading-blocked)). Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any; a withheld endpoint is not recorded in the baseline, so the next scan returns its items again. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
-| `codefit-scan-endpoint` | Full detail of one file on demand — the concerns `scan-all` named but did not spell out, for **any** bucket. |
-| `codefit-scan-security` | The deterministic findings + mapped surface over a project (the flat result). Also takes the optional `changed_files`. Like `scan-all` and `scan-endpoint`, it names the files the parser did not read whole — see [Files not parsed whole](#files-not-parsed-whole). |
+| `codefit-scan-all` | The per-endpoint synthesis: three buckets (`actionable` / `resolved_clean` / `frontier_pending`) + the baseline delta (including `reopened` — known surface shown again because its gap opened, see [Reopened surface](#reopened-surface) — and `reasoned_by_agent` / `reasoned_items` / `in_conflict` — what agents already concluded, so nothing is reasoned twice), plus a parallel `db` section (database-structure findings/surface), a per-dimension `score`, `blocked` (the same gate `scan-security` reports — see [Reading `blocked`](#reading-blocked)) and, when something is accepted, the `accepted` block (see [Accepted findings](#accepted-findings)). Every bucket **names** its endpoints with what it takes to rank them; the concern text is fetched on demand (deterministic findings come back in full). Carries a declared byte `budget` and says how many endpoints it withheld, if any; a withheld endpoint is not recorded in the baseline, so the next scan returns its items again. The main entry point. Optional `changed_files` narrows the audit — see [Scoping a scan](#scoping-a-scan-to-the-files-you-changed). |
+| `codefit-scan-endpoint` | Full detail of one file on demand — the concerns `scan-all` named but did not spell out, for **any** bucket. It applies no baseline state: an accepted finding appears there like any other. |
+| `codefit-scan-security` | The deterministic findings + mapped surface over a project (the flat result), with `score`, `blocked` and the same `accepted` block as `scan-all`; an accepted finding also carries `baselined: true`. Also takes the optional `changed_files`. Like `scan-all` and `scan-endpoint`, it names the files the parser did not read whole — see [Files not parsed whole](#files-not-parsed-whole). |
 | `codefit-scan-db` | The database-structure audit over the configured schema (`database.schema_paths` — a Prisma `schema.prisma` or SQL-DDL migrations in PostgreSQL, MySQL, or SQL Server dialect per `database.type`): affirmations (e.g. a table with no primary key) + surface (un-indexed FKs, duplicate indexes, …). Returns `measured: false` with a note when there is no schema or parser — and equally when every configured schema source was found but none of them could be read, so an unreadable schema is never reported as a clean one. The schema is reconstructed from the **up** parts of migrations: a recognized migration down part (a goose, dbmate, sql-migrate, node-pg-migrate or tern down section; a `.down.sql`, diesel `down.sql` or Flyway `U<n>__` undo file) is not applied, and the note names each one it skipped (*"codefit did NOT apply …"*) — see `db.migration-down-parts` in [COVERAGE.md](../../COVERAGE.md). An `ALTER TABLE … DROP CONSTRAINT` (or T-SQL's bare `DROP <name>`) or a standalone `DROP INDEX` removes an object only when its name resolves to exactly one recorded object. MySQL's `ALTER TABLE … DROP INDEX | KEY | PRIMARY KEY | FOREIGN KEY` always marks the table not proven; a name that is unresolved, or that two or more recorded objects (differing only in letter case where the dialect leaves case to a setting) or tables could carry, marks the table or tables it can affect not proven, the rules that read their indexes, keys and foreign keys abstain, and the note names the table and the reason; a `DROP INDEX` no table could hold is only declared in the note. An `ALTER TABLE … DROP COLUMN` takes the indexes, keys and foreign keys holding the column only as the configured dialect documents (PostgreSQL drops them with it, MySQL takes the column out of plain indexes) and otherwise marks the tables involved not proven — see `db.sqlddl-drop-index-and-constraint`. |
 | `codefit-surface-idor` / `-authz` / `-overfetch` | Enumerate one surface category for the agent to reason. |
 | `codefit-surface-nplus1` | Enumerate the N+1 surface: query call sites sitting inside a loop, ordered by structural certainty (the cross-function frontier last, never dropped). |
@@ -25,7 +25,7 @@ codefit exposes its capabilities as MCP tools in three roles:
 | --- | --- |
 | `codefit-baseline-list` | List tracked items (fingerprint, file, category, state, and any agent verdicts with their reasoning) — `filter: known` for what's still pending. |
 | `codefit-baseline-record-verdict` | Persist what an agent concluded about a surface item, so the answer survives the conversation. Re-validates each verdict against a fresh re-analysis first: one whose item is no longer there is **refused and named**, never silently dropped. Recording never *accepts* an item — only a human does, with `-accept`. Two agents disagreeing keeps **both** verdicts and flags the item in conflict. |
-| `codefit-baseline-accept` | Record a human's decision to accept an item (false positive / accepted debt) with a reason. The acceptance holds until the item changes: a code edit that changes its fingerprint, or a gap that opens under the same fingerprint ([reopened](#reopened-surface)), drops it once a `scan-all` response names it. Accepting resets a recorded "no gap" to no record, so a weakening no response named does not cost the acceptance. Only items in the baseline can be accepted: a new item on an endpoint the budget withheld is not there until a response names it ("not in the baseline"). |
+| `codefit-baseline-accept` | Accept an item (false positive / accepted debt) with a reason. An accepted security finding stops blocking and stops lowering the score in `scan-security` and `scan-all` (see [Accepted findings](#accepted-findings)). The agent is told to call it only for a finding the developer explicitly asked to accept; codefit cannot verify who called it, and records every acceptance as `by: human` in `.codefit-baseline`. The acceptance holds until the item changes: a code edit that changes its fingerprint, or a gap that opens under the same fingerprint ([reopened](#reopened-surface)), drops it once a `scan-all` response names it. Accepting resets a recorded "no gap" to no record, so a weakening no response named does not cost the acceptance. Only items in the baseline can be accepted: a new item on an endpoint the budget withheld is not there until a response names it ("not in the baseline"). |
 | `codefit-baseline-prune` | Drop items a refactor resolved (re-scans to confirm they're gone first). The re-scan is **always full** — it accepts no `changed_files`. |
 | `codefit-baseline-register-authz-helper` | Register a project-specific authorization helper so later scans recognize it (`known_authz_detected` becomes true where it is called). Clears the **authz** gap only — an IDOR/ownership item stays actionable. Requires a human decision and a reason. |
 | `codefit-baseline-unregister-authz-helper` | Reverse the above: the next scan stops recognizing that helper, and `scan-all` reports the known endpoints that relied on it as [reopened](#reopened-surface). |
@@ -86,19 +86,67 @@ This decides **which files get audited**, not which results get reused — that 
 `codefit-scan-security` and `codefit-scan-all` both report `blocked`, computed by the same
 rule over the run's security findings, so for the same files they agree:
 
-- **`true`** means a critical security finding is present. A finding re-weighted below
-  critical on a test or example path (`path_criticality`) does not count, and the database
-  dimension never blocks.
+- **`true`** means a critical security finding no acceptance covers is present. A finding
+  re-weighted below critical on a test or example path (`path_criticality`) does not count,
+  an [accepted](#accepted-findings) one does not count, and the database dimension never
+  blocks.
 - **It covers only what was measured.** Under `changed_files` it describes the audited slice
   (above). In `codefit-scan-all` it is **`null` when the security dimension was not
   measured** — no security provider for the `language`, `security.measured: false` — and
   `null` is never a `false`: nobody looked at the code.
 - **An agent's verdict never moves it.** A recorded `vulnerable` verdict lowers the score; it
   does not block.
-- **Declared limit: accepting a critical does not unblock it yet.** A critical a human
-  accepted with `codefit-baseline-accept` still reports `blocked: true`, in both tools.
+- **`false` never hides an accepted critical.** A critical that does not block because it
+  was accepted is named in the answer's `accepted` block.
 - codefit **informs**; it has no power over your git. Whether `blocked` stops a commit is
   your policy, not codefit's.
+
+## Accepted findings
+
+A security finding accepted with `codefit-baseline-accept` **stops blocking and stops lowering
+the security score**, in `codefit-scan-security` and `codefit-scan-all` alike
+([ADR 0100](../decisions/0100-an-accepted-security-finding-stops-blocking.md)). Both answers
+then carry an `accepted` block — absent when nothing is accepted:
+
+```json
+"accepted": {
+  "count": 3,
+  "items": [
+    { "fingerprint": "7194a11a8bf9", "rule": "SEC-001", "severity": "critical",
+      "file": "src/lib/keys.ts", "lines": [1, 3, 5],
+      "reason": "test fixture, not a real key", "at": "2026-12-10" }
+  ],
+  "note": "These security findings do not block and do not lower the score because they were accepted …"
+}
+```
+
+- `count` is the complete number of accepted findings in the run; each item is one
+  acceptance with **every line it covers** and the finding's **current** severity.
+- In `scan-all` the block is **not cut by the byte budget**: it prints at most 10 acceptances,
+  and `withheld` / `withheld_note` declare the rest. `scan-security` lists every acceptance,
+  and marks each accepted finding `baselined: true`.
+- What counts as accepted: the finding's fingerprint matches a `.codefit-baseline` entry
+  whose acceptance has a non-blank reason and `by: human`, and **every** entry with that
+  fingerprint is accepted. A blank reason, another `by`, or a contradicting duplicate entry
+  accepts nothing. An item the baseline only **tracks** is not accepted and still blocks.
+- **Fail closed.** If `.codefit-baseline` exists but cannot be read, `scan-all` answers an
+  error (as before) and `scan-security` keeps answering, applies no acceptance, and says so in
+  `baseline_error`. A missing file is not an error: nothing is accepted.
+- **It follows the line.** The fingerprint is the rule, the file and the line's text, without
+  the line number. So identical lines in one file share one acceptance, including a copy added
+  later; moving the line keeps it; a line deleted and written again identically is still
+  accepted until its item is pruned; **editing the line, or moving or renaming its file, loses
+  the acceptance** and it blocks again. A finding accepted while it was not critical stays
+  accepted if configuration later makes it critical; the block shows the current severity.
+- **Who called accept is not known.** codefit records `by: human` whoever calls the tool; the
+  skill tells the agent to accept only what the developer explicitly asked to accept, and to
+  say what it does.
+- Not covered by this: an accepted **database** or code×schema finding is silenced in
+  `scan-all`'s `db` section as before and **does not change the database score**.
+  `codefit-scan-endpoint` applies no baseline state. `ignore.findings` and `ignore.paths` in
+  `.codefit.yaml` are **not** consent: nothing reads them. An acceptance recorded while a
+  `scan-all` is running can be overwritten by that scan's save. A skill installed by an older
+  codefit still says acceptance does not unblock; the answers explain themselves.
 
 ## When a tool answers an error
 

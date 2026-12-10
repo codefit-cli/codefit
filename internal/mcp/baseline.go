@@ -664,15 +664,23 @@ func HandleBaselineUnregisterAuthzHelper(req BaselineUnregisterAuthzHelperReques
 	}, nil
 }
 
-// BaselineAcceptRequest marks baseline items as acknowledged by a human (a false
-// positive or accepted debt). reason is mandatory. SAFETY: the agent must call
-// this ONLY when the human decided so — codefit records by:"human" but cannot
-// verify it; the skill enforces the discipline.
+// BaselineAcceptRequest marks baseline items as accepted (a false positive or
+// accepted debt). reason is mandatory. SAFETY: the agent must call this ONLY
+// for an item the developer explicitly asked to accept — codefit records
+// by:"human" but cannot verify who called it (ADR 0100); the tool description
+// and the skill carry the discipline.
 type BaselineAcceptRequest struct {
 	Root         string   `json:"root"`
 	Fingerprints []string `json:"fingerprints"`
 	Reason       string   `json:"reason"`
 }
+
+// acceptNoteFormat is the accept answer (rule 8 of ADR 0100): what the
+// acceptance does on later scans and what codefit cannot know about it.
+const acceptNoteFormat = "Accepted %d item(s) with reason %q. On later scans, an accepted security finding stops " +
+	"blocking and stops lowering the score in codefit-scan-security and codefit-scan-all, and is listed under " +
+	"`accepted` in both answers — until its line is edited or its file is moved or renamed. codefit cannot verify " +
+	"who called this tool: the acceptance is recorded in .codefit-baseline as `by: human` whoever called it."
 
 // BaselineAcceptResponse reports which fingerprints were acknowledged.
 type BaselineAcceptResponse struct {
@@ -680,8 +688,10 @@ type BaselineAcceptResponse struct {
 	Note     string   `json:"note"`
 }
 
-// HandleBaselineAccept records a human's decision to accept items. It only touches
-// the baseline file.
+// HandleBaselineAccept records an acceptance of items. It only touches the
+// baseline file. Its answer states the consequence on later scans and that
+// codefit cannot verify who called the tool; it no longer calls the record a
+// human decision, which codefit has no way to know (ADR 0100).
 func HandleBaselineAccept(req BaselineAcceptRequest) (BaselineAcceptResponse, error) {
 	path := filepath.Join(req.Root, baseline.Name)
 	b, err := baseline.Load(path)
@@ -697,7 +707,7 @@ func HandleBaselineAccept(req BaselineAcceptRequest) (BaselineAcceptResponse, er
 	}
 	return BaselineAcceptResponse{
 		Accepted: accepted,
-		Note:     fmt.Sprintf("Acknowledged %d item(s) with reason %q (recorded as a human decision).", len(accepted), req.Reason),
+		Note:     fmt.Sprintf(acceptNoteFormat, len(accepted), req.Reason),
 	}, nil
 }
 
