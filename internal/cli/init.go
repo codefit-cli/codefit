@@ -114,6 +114,7 @@ func formatReport(res scaffold.Result) string {
 		fmt.Fprintf(&b, "  %s  (project config — commit this)\n", reportPath(res.ConfigPath))
 	case scaffold.ConfigOverwritten:
 		fmt.Fprintf(&b, "  %s  (regenerated — commit this)\n", reportPath(res.ConfigPath))
+		writeReplacedConfigError(&b, res.ReplacedConfigError)
 	case scaffold.ConfigSkipped:
 		fmt.Fprintf(&b, "  %s already exists; left unchanged (use --force to regenerate)\n", reportPath(res.ConfigPath))
 	}
@@ -136,6 +137,25 @@ func formatReport(res scaffold.Result) string {
 
 	fmt.Fprintln(&b, "\nNext: connect codefit over MCP (see docs/guide/getting-started.md → \"Connect codefit\").")
 	return b.String()
+}
+
+// writeReplacedConfigError says, in init's normal output, that the config this
+// run replaced could not be loaded, and why. init still completes: the
+// developer asked for the replacement, and refusing it would take away the one
+// command that fixes a broken config. But a silent replacement would drop
+// whatever the old file set without a word, and since .codefit.yaml became
+// strict (ADR 0101) a config that loaded under an older codefit can land here.
+func writeReplacedConfigError(b *strings.Builder, err error) {
+	if err == nil {
+		return
+	}
+	fmt.Fprintln(b, "  The .codefit.yaml it replaced could not be loaded, so codefit could not")
+	fmt.Fprintln(b, "  compare it with the new one. Why:")
+	for _, line := range strings.Split(err.Error(), "\n") {
+		fmt.Fprintf(b, "    %s\n", line)
+	}
+	fmt.Fprintln(b, "  Anything the old file set that the new one does not carry is gone. If the old")
+	fmt.Fprintln(b, "  file is in your version control, compare the two before you commit.")
 }
 
 // provenSchema returns the candidate that was written into schema_paths, when

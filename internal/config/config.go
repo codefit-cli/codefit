@@ -13,6 +13,12 @@ import (
 // schema. Zero values are acceptable throughout: .codefit.yaml is optional and
 // every consumer defaults, so an absent key is a real state, not an unfinished
 // one. Load validates what IS present.
+//
+// These structs ARE the declared format: the strict pass (strict.go) derives
+// the keys it accepts from their yaml tags, so declaring a field here is what
+// makes a key legal, and nothing else does. The PRD's `ignore` section is
+// deliberately not declared: nothing ever read it, so Load rejects it with its
+// own message (ADR 0101).
 type Config struct {
 	Version  string   `yaml:"version"`
 	Project  Project  `yaml:"project"`
@@ -22,7 +28,6 @@ type Config struct {
 	Cache    Cache    `yaml:"cache"`
 	Baseline Baseline `yaml:"baseline"`
 	MCP      MCP      `yaml:"mcp"`
-	Ignore   Ignore   `yaml:"ignore"`
 }
 
 // Project holds project identity and the path-criticality classification that
@@ -173,22 +178,6 @@ type MCP struct {
 	ExposeTools []string `yaml:"expose_tools"`
 }
 
-// Ignore holds path globs and finding suppressions. Critical security
-// suppressions require an embedded ConsentRecord (validated later).
-type Ignore struct {
-	Paths    []string        `yaml:"paths"`
-	Findings []IgnoreFinding `yaml:"findings"`
-}
-
-// IgnoreFinding suppresses a finding by ID. For critical security findings the
-// consent fields are mandatory.
-type IgnoreFinding struct {
-	ID         string `yaml:"id"`
-	Reason     string `yaml:"reason"`
-	AcceptedBy string `yaml:"accepted_by"`
-	AcceptedAt string `yaml:"accepted_at"`
-}
-
 // LoadOptional loads a .codefit.yaml only when it exists, distinguishing the
 // three states callers must not conflate:
 //
@@ -214,6 +203,10 @@ func LoadOptional(path string) (*Config, error) {
 // Load reads, parses and validates a .codefit.yaml file from path. Validation
 // errors are located (path:line) so the user can jump to the offending line.
 //
+// The format is STRICT (ADR 0101): a key Config does not declare, at any depth,
+// stops the load, and so does a top-level `ignore`, with its own message. Every
+// caller goes through here, so no caller can load a config leniently.
+//
 // It does not yet apply defaulting or merge with the global user config; those
 // are layered on by the caller.
 func Load(path string) (*Config, error) {
@@ -229,7 +222,11 @@ func Load(path string) (*Config, error) {
 	if err := root.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("decoding config %q: %w", path, err)
 	}
-	if err := validate(&cfg, &root, path); err != nil {
+	// The strict pass runs on the same parsed tree, after the decode has judged
+	// types, duplicates and syntax: those errors keep their exact text and
+	// lines. Its findings come first, joined with validation's, so one load
+	// reports everything wrong with the file at once.
+	if err := errors.Join(undeclaredKeysErr(&root, path), validate(&cfg, &root, path)); err != nil {
 		return nil, err
 	}
 	return &cfg, nil

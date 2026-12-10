@@ -156,8 +156,10 @@ then carry an `accepted` block — absent when nothing is accepted:
   say what it does.
 - Not covered by this: an accepted **database** or code×schema finding is silenced in
   `scan-all`'s `db` section as before and **does not change the database score**.
-  `codefit-scan-endpoint` applies no baseline state. `ignore.findings` and `ignore.paths` in
-  `.codefit.yaml` are **not** consent: nothing reads them. An acceptance recorded while a
+  `codefit-scan-endpoint` applies no baseline state. `.codefit.yaml` holds no consent: an
+  `ignore` section there is **rejected**, and every tool that reads the config answers an
+  error until it is removed ([`.codefit.yaml` is strict](getting-started.md#codefityaml-is-strict)).
+  An acceptance recorded while a
   `scan-all` is running can be overwritten by that scan's save. A skill installed by an older
   codefit still says acceptance does not unblock; the answers explain themselves.
 
@@ -179,6 +181,14 @@ memory, concurrent map writes — is not a panic and no recovery catches it, and
 MCP SDK's own code after the tool's handler returns is outside the recovery point: either still
 ends the server, and the call gets no answer. Treat a call that was never answered the same
 way: **not audited**.
+
+A `.codefit.yaml` codefit cannot load is also answered as a tool error, not as a result: a
+syntax error, a wrong type, a duplicate key, an invalid value, a key the format does not
+declare, or an `ignore` section. The error carries `loading project config:` and names the
+file, the line and what to change. Every tool that reads the config — `codefit-scan-security`,
+`codefit-scan-all`, `codefit-scan-endpoint`, `codefit-scan-db`, `codefit-baseline-prune` and
+`codefit-baseline-record-verdict` — answers it the same way, so nothing is audited until the
+config is fixed ([`.codefit.yaml` is strict](getting-started.md#codefityaml-is-strict)).
 
 ## Reopened surface
 
