@@ -22,9 +22,11 @@
 //
 //   - release-env-scope: RELEASE_TAGS or RELEASE_TARGETS redefined at job or step level.
 //   - goflags: GOFLAGS set at workflow, job or step level.
-//   - go-env: GOENV set at workflow, job or step level, or `go env -w` in any
-//     step's run block; both write a Go env file that can set GOFLAGS for every
-//     later go command. Reading with `go env NAME` stays allowed.
+//   - go-env: GOENV set at workflow, job or step level is red, and so is
+//     `go env -w` written literally on one run line; both make the go command
+//     read a Go env file that can set GOFLAGS for every later go command. Other
+//     spellings of the same write are declared below as not caught. Reading with
+//     `go env NAME` stays allowed.
 //   - continue-on-error: present on any job or step, whatever its value or expression.
 //   - if: present on any job or step, unless admitted in allowedIf with its reason.
 //   - gated-command: a gated step whose whole run block is not exactly the expected
@@ -46,8 +48,10 @@
 // What the lock does NOT catch. This is the list of forms measured as not caught,
 // each on the real text with one edit, not an exhaustive one: anything that
 // changes the runner outside the YAML keys and run blocks the lock reads is out
-// of its reach. TestLockDeclaredBlindSpots keeps the list honest: a form that
-// turns red fails that test until it moves to the caught table.
+// of its reach, and an earlier step's shell can still change what later go
+// commands do in ways the lock does not read. TestLockDeclaredBlindSpots keeps
+// the list honest: a form that turns red fails that test until it moves to the
+// caught table.
 //
 //   - the Makefile cross-compile target list: the lock reads only the Makefile TAGS;
 //   - the body of a make target or script a step calls: the lock matches the
@@ -64,7 +68,13 @@
 //   - an earlier step that deletes every *_test.go before the tests run;
 //   - GOARCH or GOTOOLCHAIN set at job level: the lock reads no env key but the
 //     release lists, GOFLAGS, GOENV and CGO_ENABLED on the four cgo-off steps;
-//   - CGO_ENABLED removed from the self-audit step, which cgo-off does not check.
+//   - CGO_ENABLED removed from the self-audit step, which cgo-off does not check;
+//   - the Go env write spelled other than `go env -w` literally on one run line:
+//     split by a line continuation, with the command name quoted (`"go" env -w`),
+//     reached indirectly (`GO=go; $GO env -w`, `$(command -v go) env -w`), or the
+//     Go env file written directly (`echo GOFLAGS=… > "$HOME/.config/go/env"`):
+//     the lock matches the literal command on one run line and does not
+//     interpret shell.
 //
 // What the parsers do not read is declared on each parser in the test file: they
 // fail loudly on those shapes instead of comparing nothing.

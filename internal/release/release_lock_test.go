@@ -449,10 +449,14 @@ func checkNoGOFLAGS(in lockInputs, r *lockReport) {
 	reportEnvKey(in, r, "GOFLAGS", "GOFLAGS adds flags no gated command line shows (-tags, -run, -count); the lock forbids it at every level")
 }
 
-// goEnvWrite matches a `go env -w` command line (`go env NAME` only reads).
+// goEnvWrite matches `go env -w` written literally on one run line (`go env NAME`
+// only reads). It does not interpret shell: a line continuation, a quoted or
+// indirect command name, or a direct write to the Go env file is not matched,
+// and TestLockDeclaredBlindSpots declares those spellings.
 var goEnvWrite = regexp.MustCompile(`\bgo\s+env\b.*\s-w\b`)
 
-// checkNoGoEnvFile: `go env -w` writes the Go env file, and GOENV points the go
+// checkNoGoEnvFile: `go env -w`, written literally on one run line, writes the
+// Go env file, and GOENV points the go
 // command at another one; either sets GOFLAGS, or any go variable, for every
 // later go command without a YAML key the goflags check reads.
 func checkNoGoEnvFile(in lockInputs, r *lockReport) {

@@ -207,6 +207,11 @@ const (
 	selfAuditCommandLine = "go test -count=1 -run TestSelfAudit ./internal/sensors/security/"
 )
 
+// afterGuard appends run lines to the guard step, an early step of job test.
+func afterGuard(lines string) textEdit {
+	return textEdit{path: ciPath, old: ciGuardLastLine, new: ciGuardLastLine + lines}
+}
+
 // beforeTaggedTest inserts step-level lines before the tagged test's run line.
 func beforeTaggedTest(path, lines string) textEdit {
 	return textEdit{path: path, old: taggedTestRunLine, new: lines + taggedTestRunLine}
@@ -471,6 +476,18 @@ func TestLockDeclaredBlindSpots(t *testing.T) {
 		{"an earlier step deletes every *_test.go",
 			[]textEdit{{path: ciPath, old: ciBuildNoCGORun, new: "        run: |\n          go build ./...\n          find . -name '*_test.go' -delete\n"}},
 			"the lock reads the gated commands, not what earlier steps do to the checkout they run on"},
+		{"go env -w split by a line continuation",
+			[]textEdit{afterGuard("          go env \\\n          -w GOFLAGS=-run=NONE\n")},
+			"the lock matches the literal command on one run line and does not interpret shell, so `go env \\` and `-w …` on the next line are two lines to it"},
+		{"go env -w with the command name quoted",
+			[]textEdit{afterGuard("          \"go\" env -w GOFLAGS=-run=NONE\n")},
+			"the lock matches the literal command on one run line and does not interpret shell, so `\"go\" env -w` is not `go env -w` to it"},
+		{"go env -w through an indirect command name",
+			[]textEdit{afterGuard("          GO=go; $GO env -w GOFLAGS=-run=NONE\n")},
+			"the lock matches the literal command on one run line and does not interpret shell; `GO=go; $GO env -w` and `$(command -v go) env -w` both reach go indirectly"},
+		{"the Go env file written directly",
+			[]textEdit{afterGuard("          echo GOFLAGS=-run=NONE > \"$HOME/.config/go/env\"\n")},
+			"the lock matches the literal command on one run line and does not interpret shell, so a write to the Go env file by any other command is not seen"},
 		{"GOARCH at job level",
 			[]textEdit{jobEnvEdit(ciPath, ciTestJob, "GOARCH", `"386"`)},
 			"the lock reads no env key but the release lists, GOFLAGS, GOENV and CGO_ENABLED on the four cgo-off steps"},

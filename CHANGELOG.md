@@ -30,14 +30,19 @@ All notable changes to codefit are documented here. The format is based on
   `-run NONE` or `|| true` on a gated command, a removed `pull_request` trigger or a `paths`
   filter, a `go-version-file` in place of the Go version) and one to the `Makefile`
   cross-compile list. The nineteen workflow edits are now red, and so are `GOENV` at any level
-  and `go env -w` in any step, which set `GOFLAGS` through the Go env file. Each red message
+  and `go env -w` written literally on one run line, which set `GOFLAGS` through the Go env
+  file; other spellings of the same write are declared as not caught. Each red message
   names the workflow, the job, the step or key and the rule; every gated command must be the
   whole run block, exactly. The forms measured as still not caught are declared in
   `internal/release/doc.go`, and a test fails if one of them starts being caught without
   moving to the caught list. That list is not exhaustive: anything that changes the runner
   outside the YAML keys and run blocks the lock reads (a `shell:` or `working-directory:`
   override, a variable or `PATH` entry exported by an earlier step, a step that deletes the
-  test files) is out of its reach, as is the `Makefile` cross-compile list.
+  test files) is out of its reach, as is the `Makefile` cross-compile list, and an earlier
+  step's shell can still change what later `go` commands do in ways the lock does not read:
+  it matches the literal command on one run line and does not interpret shell, so a
+  `go env -w` split by a line continuation, with a quoted or indirect command name, or a
+  direct write to the Go env file is not caught.
 - **A security finding accepted with `codefit-baseline-accept` stops blocking and stops lowering
   the security score, in `codefit-scan-security` and `codefit-scan-all`.** Until now nothing set
   `Finding.Baselined`, so after an accept both tools still answered `blocked: true` and score 80
