@@ -747,3 +747,21 @@ func TestAcceptance_MovedLineKeepsTheAcceptance(t *testing.T) {
 		}
 	}
 }
+
+// Declared behaviour stated in the docs — the fingerprint collapses
+// whitespace, so re-indenting the accepted line, or changing only how much
+// whitespace separates its words, keeps the acceptance; any other edit to its
+// text ends it (T4).
+func TestAcceptance_ReindentedLineKeepsTheAcceptance(t *testing.T) {
+	root, acked := scenarioAcceptedCritical(t)
+	writeFile(t, root, "src/lib/keys.ts", "    export   const vendorToken =   \""+syntheticKey+"\";\n")
+	a := runBoth(t, root, nil)
+	if !hasFinding(a.sec.Findings, "SEC-001", findings.SeverityCritical, "src/lib/keys.ts") {
+		t.Fatalf("probe broken: the re-indented credential is not a critical SEC-001: %+v", a.sec.Findings)
+	}
+	assertBlockedAndScore(t, a, false, 100)
+	assertNoSilentCritical(t, a)
+	if secAcc, _ := a.accepted(t); secAcc == nil || secAcc.Items[0].Fingerprint != acked[0].Fingerprint {
+		t.Errorf("re-indenting must keep the acceptance, got %+v", secAcc)
+	}
+}

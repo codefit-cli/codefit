@@ -170,8 +170,8 @@ app-level middleware or global guards. Three tiers, guarded by certainty:
   its gap opens later;
 - an **affirmation** never does — it shows on every scan until it is accepted,
   with a written reason, committed next to the code; an accepted security finding
-  then stops blocking and stops lowering the score, and every scan names it as
-  accepted;
+  then stops blocking and stops lowering the score, and `codefit-scan-all` and
+  `codefit-scan-security` name it as accepted;
 - an **agent's verdict** is recorded, always marked as the agent's, and silences
   **nothing**. Two agents that disagree keep *both* verdicts, and the item is
   raised as a conflict for a human. A confirmed problem that is still present in

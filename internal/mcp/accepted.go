@@ -64,7 +64,7 @@ const MaxRenderedAccepted = 10
 // acceptedNote is the one fixed sentence every `accepted` block carries.
 const acceptedNote = "These security findings do not block and do not lower the score because they were accepted " +
 	"with " + string(ToolBaselineAccept) + "; codefit cannot verify who called that tool, and each acceptance is " +
-	"recorded in .codefit-baseline (editing the line, or moving or renaming its file, ends it)."
+	"recorded in .codefit-baseline (editing the line's text beyond its whitespace, or moving or renaming its file, ends it)."
 
 // acceptedBlockFor renders the accepted block from what baseline.MarkAccepted
 // returned. max <= 0 prints every acceptance. nil when nothing was accepted.

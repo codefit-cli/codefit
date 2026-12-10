@@ -134,9 +134,9 @@ then carry an `accepted` block — absent when nothing is accepted:
   `baseline_error`. A missing file is not an error: nothing is accepted.
 - **It follows the line.** The fingerprint is the rule, the file and the line's text, without
   the line number. So identical lines in one file share one acceptance, including a copy added
-  later; moving the line keeps it; a line deleted and written again identically is still
-  accepted until its item is pruned; **editing the line, or moving or renaming its file, loses
-  the acceptance** and it blocks again. A finding accepted while it was not critical stays
+  later; moving the line within its file, or re-indenting or re-spacing it, keeps it; a line deleted and written again identically is still
+  accepted until its item is pruned; **any other edit to the line's text, or moving or renaming
+  its file, loses the acceptance** and it blocks again. A finding accepted while it was not critical stays
   accepted if configuration later makes it critical; the block shows the current severity.
 - **Who called accept is not known.** codefit records `by: human` whoever calls the tool; the
   skill tells the agent to accept only what the developer explicitly asked to accept, and to

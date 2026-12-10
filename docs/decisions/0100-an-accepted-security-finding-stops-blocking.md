@@ -94,8 +94,9 @@ The rules:
 - The acceptance follows the line, not the severity: a finding accepted while it was not
   critical stays accepted if configuration later makes it critical, and the block shows the
   current severity.
-- Editing the accepted line, or moving or renaming its file, loses the acceptance: it blocks
-  again.
+- Editing the accepted line's text, or moving or renaming its file, loses the acceptance: it
+  blocks again. The fingerprint collapses whitespace, so re-indenting or re-spacing the line,
+  and moving it within its file, keep it.
 - An accepted database finding does not change the database score.
 - `codefit-scan-endpoint` applies no baseline state: an accepted finding appears there
   unmarked.

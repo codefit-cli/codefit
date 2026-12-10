@@ -50,7 +50,7 @@ const acceptedDescNote = " A security finding accepted with codefit-baseline-acc
 	"it covers in this run (identical lines in one file share one acceptance), reason and date. An acceptance is " +
 	"ignored — the finding blocks and counts — when its reason is blank, its `by` is not `human`, or .codefit-baseline " +
 	"holds another entry for the same fingerprint that is not accepted. It follows the line, not the severity: editing " +
-	"the line, or moving or renaming its file, ends it. codefit cannot verify who called the accept tool."
+	"the line's text (not only its whitespace), or moving or renaming its file, ends it. codefit cannot verify who called the accept tool."
 
 // NewServer builds the codefit MCP server with its tools registered. Each tool is
 // a THIN adapter: it hands the SDK's typed request to the core handler that
