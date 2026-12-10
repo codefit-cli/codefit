@@ -14,6 +14,25 @@ All notable changes to codefit are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+- **⚠️ `.codefit.yaml` is strict: a config that loaded before may now be rejected.** A key
+  the format does not declare — at any depth, a misspelling, a key at the wrong nesting level,
+  an unknown dimension under `report.score_weights` — and a top-level `ignore` section stop
+  the load. Every tool that reads the config (`codefit-scan-security`, `-scan-all`,
+  `-scan-endpoint`, `-scan-db`, `-baseline-prune`, `-baseline-record-verdict`) then answers a
+  tool error naming each such key by its YAML path and line, all of them at once, and never a
+  score or `blocked`. Before, these keys were dropped without a word, and one misspelling was a
+  false all-clear: with `project.path_criticality.test: ["src/**"]`,
+  `sensors.security.test_severty: keep` answered `blocked: false`, score 100, for a critical
+  credential under `src/`, where `test_severity: keep` blocks. `ignore` gets its own message:
+  nothing ever read `ignore.paths` or `ignore.findings`; remove it, and accept a finding with
+  `codefit-baseline-accept` to stop it from blocking. A config made only of declared keys loads
+  to the same values and every tool answers it byte-identically, and the errors codefit
+  already returned keep their text and line numbers. What the check does not catch — declared
+  keys no code reads, a second YAML document, unvalidated values — is declared in
+  [ADR 0101](docs/decisions/0101-the-config-format-is-strict-and-ignore-is-rejected.md) and
+  in [`docs/guide/getting-started.md`](docs/guide/getting-started.md#codefityaml-is-strict).
+
 ### Fixed
 - **CI again compiles `./cmd/codefit` for `linux/arm64` and `windows/amd64` the way
   `go install …@latest` builds it, and runs the self-audit uncached.** Since `v0.3.0-alpha.2`

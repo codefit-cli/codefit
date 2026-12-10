@@ -134,6 +134,33 @@ SQL Server schema is silently mis-parsed and every DB finding afterwards reasons
 over a schema you do not have. `sqlite` is the one value codefit refuses outright
 rather than guessing at.
 
+### `.codefit.yaml` is strict
+
+codefit refuses a `.codefit.yaml` that holds a key the format does not declare, at
+any depth: a misspelling (`test_severty`), a key at the wrong level
+(`path_criticality` at the top instead of under `project`), an unknown dimension
+under `report.score_weights`. A key codefit dropped would be a setting you believe
+applies and does not — a misspelled `test_severity: keep` once made a blocked
+project answer `blocked: false`. Every tool that reads the config answers an error
+naming each such key by its path and line, all of them at once: remove it, or fix
+its spelling or nesting.
+
+An `ignore` section is refused the same way, with its own message: it has no effect
+in this version of codefit — nothing reads `ignore.paths` or `ignore.findings`, so it
+hides no finding and unblocks nothing. Remove it. To stop a finding from blocking,
+accept it with `codefit-baseline-accept` (see [Accepted findings](tools.md#accepted-findings)).
+
+YAML anchors, aliases and merge keys keep working on declared keys. An anchor hosted
+on a key of its own (`defaults: &d …`) is an undeclared top-level key and is refused:
+put the anchor on the first declared key that uses it.
+
+What this does not catch ([ADR 0101](../decisions/0101-the-config-format-is-strict-and-ignore-is-rejected.md)):
+a declared key that no code reads still loads and still does nothing
+(`sensors.security.enabled: false` still scans; `version`, `report.output`,
+`baseline.file`, `mcp.*` and `database.orm` are not read); a second YAML document
+in the file (after `---`) is never read; and a value is checked only where codefit
+validates it — a `path_criticality` glob that matches nothing is valid.
+
 The agent loads codefit's skill, calls `codefit-scan-all`, reads the three buckets
 (every endpoint named with what it takes to rank it), pulls the full concerns of the
 ones worth pursuing with `codefit-scan-endpoint`, reasons the surface with your
