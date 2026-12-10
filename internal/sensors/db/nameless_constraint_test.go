@@ -623,22 +623,24 @@ func TestNamelessConstraint_NegativeFixturesAreNotRead(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a named constraint after a carriage return is not read as nameless", func(t *testing.T) {
-		// The line-ending fix recognizes ONLY the nameless form across a
-		// carriage return. A named constraint written `CONSTRAINT\r\n  name …`
-		// keeps the reading it had before — in the body and on ALTER TABLE
-		// ADD alike, a column named CONSTRAINT holding the unique, the table
-		// proven — so its name is never taken for a kind keyword. That reading
-		// is a defect older than ADR 0098, pinned here so a change to it is a
-		// decision, not a side effect.
-		for _, eol := range []string{"\r\n", "\r"} {
+	t.Run("a named constraint after a line break of any convention is not read as nameless", func(t *testing.T) {
+		// Only the nameless form is read as its bare twin. A named constraint
+		// written `CONSTRAINT<line break>  name …` keeps its name — in the body
+		// and on ALTER TABLE ADD alike, the unique on c, and a later drop by
+		// that name removes it — under every line-ending convention, as in
+		// its LF twin (ADR 0099; before it, CRLF and CR read a column named
+		// CONSTRAINT holding the unique).
+		for _, eol := range []string{"\n", "\r\n", "\r"} {
 			for _, key := range []string{"pg", "my", "ts"} {
 				d := sensorDialect(key)
-				const read = "cols=id,c,CONSTRAINT pk=id idx=u:CONSTRAINT fk= proven"
-				const want = read + " | " + read
+				const read = "cols=id,c pk=id idx=u:c fk= proven"
+				const dropped = "cols=id,c pk=id idx= fk= proven"
+				const want = read + " | " + read + " | " + dropped
 				body := strings.ReplaceAll("CREATE TABLE t (id INT PRIMARY KEY, c INT, CONSTRAINT\n  t_uq UNIQUE (c));\n", "\n", eol)
 				alter := strings.ReplaceAll("CREATE TABLE t (id INT PRIMARY KEY, c INT);\nALTER TABLE t ADD CONSTRAINT\n  t_uq UNIQUE (c);\n", "\n", eol)
-				got := colShape(modelTable(t, refAudit(t, d, body), "t")) + " | " + colShape(modelTable(t, refAudit(t, d, alter), "t"))
+				drop := strings.ReplaceAll("ALTER TABLE t DROP CONSTRAINT t_uq;\n", "\n", eol)
+				got := colShape(modelTable(t, refAudit(t, d, body), "t")) + " | " + colShape(modelTable(t, refAudit(t, d, alter), "t")) +
+					" | " + colShape(modelTable(t, refAudit(t, d, alter+drop), "t"))
 				if got != want {
 					t.Errorf("%s %q: t = %s, want %s", key, eol, got, want)
 				}
@@ -705,13 +707,13 @@ func namelessLineEndingContexts() map[string]func(item string) string {
 // the bare twin's digest, and the bare twin must hold what its body declares,
 // proven.
 //
-// What it guards: the reader's leading-keyword scan breaks on a space, a tab, a
-// line feed or '(' but not on a carriage return, so a CONSTRAINT followed by
-// "\r\n" or "\r" is read as the word "CONSTRAINT\r". Before the nameless
-// spelling was recognized across that break, the body item was read as a
-// column named CONSTRAINT — the key or the foreign key lost, the table proven,
-// DB-050 firing — and the ALTER item the same way. LF is the control: it read
-// as the twin already.
+// What it guards: before ADR 0098 recognized the nameless spelling across a
+// CRLF or CR break, the body item was read as a column named CONSTRAINT — the
+// key or the foreign key lost, the table proven, DB-050 firing — and the ALTER
+// item the same way. Since ADR 0099 the tokenizer hands the reader every line
+// break outside quoted content as a line feed, so the CRLF and CR rows are
+// also guarded by the line-ending census (line_endings_test.go). LF is the
+// control: it read as the twin already.
 //
 // A quoted index name is left out: after a missing comma the twin itself is
 // misread with it (namelessTwinMisread), on any line ending.

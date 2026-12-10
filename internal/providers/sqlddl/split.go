@@ -81,6 +81,7 @@ const (
 func split(src []byte, dialect *Dialect) []stmt {
 	s := string(src)
 	n := len(s)
+	eol := lineBreakOf(s)
 	var out []stmt
 	var buf strings.Builder
 	line := 1
@@ -148,7 +149,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 		// (CREATE TRIGGER/PROCEDURE) is captured by reduce.go's anchored
 		// regex while no body-internal fragment can ever leak out as its own
 		// top-level statement (the phantom-table risk the design flagged).
-		if adv, newTerm, ok := matchDelimiterDirective(s, i); ok {
+		if adv, newTerm, ok := matchDelimiterDirective(s, i, eol); ok {
 			// A DELIMITER directive line normally follows a statement that
 			// already flushed on its OWN terminator (the common case: buf is
 			// empty here, so this flush produces no stmt at all). Labeled
@@ -157,7 +158,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 			// is non-empty at this point.
 			flush(termGoBreak)
 			term = newTerm
-			if strings.Contains(s[i:i+adv], "\n") {
+			if strings.IndexByte(s[i:i+adv], eol) >= 0 {
 				line++
 			}
 			i += adv
@@ -171,9 +172,9 @@ func split(src []byte, dialect *Dialect) []stmt {
 		// GO-batched body may surface as a spurious table — a documented known
 		// limit (ADR 0022), not silently corrected. MySQL bodies wrapped in
 		// DELIMITER //…// are unaffected (the whole body is one statement here).
-		if adv := matchGoBatchSeparator(s, i); adv > 0 {
+		if adv := matchGoBatchSeparator(s, i, eol); adv > 0 {
 			flush(termGoBreak)
-			if strings.Contains(s[i:i+adv], "\n") {
+			if strings.IndexByte(s[i:i+adv], eol) >= 0 {
 				line++
 			}
 			i += adv
@@ -183,9 +184,10 @@ func split(src []byte, dialect *Dialect) []stmt {
 		c := s[i]
 		switch {
 		case matchLineComment(s, i, dialect.LineComments) > 0:
-			// line comment: skip to newline (not added to the statement)
+			// line comment: skip to the file's line break (not added to the
+			// statement)
 			commentStart := i
-			for i < n && s[i] != '\n' {
+			for i < n && s[i] != eol {
 				i++
 			}
 			// A migration tool's up/down marker is a line comment (ADR 0093,
@@ -199,7 +201,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 			// sees it — strings, block comments and dollar-quoted bodies are
 			// consumed whole by their own cases and never reach this one.
 			if startLine == 0 || downForm != "" {
-				column0, leadingBlank := lineCommentPosition(s, commentStart)
+				column0, leadingBlank := lineCommentPosition(s, commentStart, eol)
 				if m, ok := matchSectionMarker(s[commentStart:i], column0, leadingBlank); ok {
 					switch {
 					case m.up && startLine == 0:
@@ -220,7 +222,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 			// block comment (universal, not a dialect field)
 			i += 2
 			for i < n && (i+1 >= n || s[i] != '*' || s[i+1] != '/') {
-				if s[i] == '\n' {
+				if s[i] == eol {
 					line++
 				}
 				i++
@@ -229,15 +231,15 @@ func split(src []byte, dialect *Dialect) []stmt {
 		case c == '\'':
 			// string literal (universal, '' escape) — never canonicalized.
 			mark()
-			i, line = scanStringLiteral(&buf, s, i, line, '\'')
+			i, line = scanStringLiteral(&buf, s, i, line, '\'', eol)
 		case dialect.DoubleQuoteIsString && c == '"':
 			// MySQL default (ANSI_QUOTES off): " opens a STRING, not an identifier.
 			mark()
-			i, line = scanStringLiteral(&buf, s, i, line, '"')
+			i, line = scanStringLiteral(&buf, s, i, line, '"', eol)
 		case identQuoteFor(c, dialect.IdentQuotes) != nil:
 			mark()
 			var ident string
-			ident, i, line = scanIdentQuoted(s, i, line, *identQuoteFor(c, dialect.IdentQuotes))
+			ident, i, line = scanIdentQuoted(s, i, line, *identQuoteFor(c, dialect.IdentQuotes), eol)
 			buf.WriteString(ident)
 		case dialect.DollarQuoting && c == '$':
 			if tag, ok := dollarTag(s, i); ok {
@@ -251,7 +253,7 @@ func split(src []byte, dialect *Dialect) []stmt {
 						i += len(tag)
 						break
 					}
-					if s[i] == '\n' {
+					if s[i] == eol {
 						line++
 					}
 					buf.WriteByte(s[i])
@@ -291,14 +293,27 @@ func split(src []byte, dialect *Dialect) []stmt {
 			}
 			flush(kind)
 			i += len(term)
-		case c == '\n':
+		case c == eol:
+			// The file's line break (ADR 0099). It is written as a line feed,
+			// so in a CR-only file every scan of the statement text sees the
+			// LF twin's bytes.
 			line++
 			if startLine != 0 {
-				buf.WriteByte(c)
+				buf.WriteByte('\n')
 			}
 			i++
+		case c == '\r' && i+1 < n && s[i+1] == '\n':
+			// The carriage return of a CRLF line break: the line feed after it
+			// is the break, so the statement holds what the LF twin holds.
+			i++
 		case c == ' ' || c == '\t' || c == '\r':
+			// Whitespace. A carriage return here is a lone one in a file that
+			// breaks its lines at line feeds: it counts no line and separates
+			// words as a space does, so it is written as one (ADR 0099).
 			if startLine != 0 {
+				if c == '\r' {
+					c = ' '
+				}
 				buf.WriteByte(c)
 			}
 			i++
@@ -357,7 +372,7 @@ func identQuoteFor(c byte, pairs []QuotePair) *QuotePair {
 // escape), writing it VERBATIM — including delimiters and escapes — into buf.
 // Strings are never canonicalized, only identifiers are. Returns the advanced
 // index and line.
-func scanStringLiteral(buf *strings.Builder, s string, i, line int, quote byte) (int, int) {
+func scanStringLiteral(buf *strings.Builder, s string, i, line int, quote, eol byte) (int, int) {
 	n := len(s)
 	buf.WriteByte(quote)
 	i++
@@ -373,7 +388,7 @@ func scanStringLiteral(buf *strings.Builder, s string, i, line int, quote byte) 
 			i++
 			break
 		}
-		if s[i] == '\n' {
+		if s[i] == eol {
 			line++
 		}
 		buf.WriteByte(s[i])
@@ -390,7 +405,7 @@ func scanStringLiteral(buf *strings.Builder, s string, i, line int, quote byte) 
 // output, guaranteeing the PG no-regression gate. Returns the canonical
 // identifier text (including its own "..." delimiters), the advanced index
 // and line.
-func scanIdentQuoted(s string, i, line int, qp QuotePair) (string, int, int) {
+func scanIdentQuoted(s string, i, line int, qp QuotePair, eol byte) (string, int, int) {
 	n := len(s)
 	var out strings.Builder
 	out.WriteByte('"')
@@ -407,7 +422,7 @@ func scanIdentQuoted(s string, i, line int, qp QuotePair) (string, int, int) {
 			closed = true
 			break
 		}
-		if s[i] == '\n' {
+		if s[i] == eol {
 			line++
 		}
 		writeIdentByte(&out, s[i])
@@ -469,6 +484,10 @@ func isAlnum(b byte) bool {
 // punctuation-only delimiter token as a real column/type name.
 var reDelimiterDirective = regexp.MustCompile(`(?i)^[ \t]*DELIMITER[ \t]+([^\w\s]+)[ \t]*(\r?\n|$)`)
 
+// reDelimiterDirectiveCR is reDelimiterDirective for a CR-only file, whose
+// line break is a carriage return (ADR 0099).
+var reDelimiterDirectiveCR = regexp.MustCompile(`(?i)^[ \t]*DELIMITER[ \t]+([^\w\s]+)[ \t]*(\r|$)`)
+
 // reGoBatchSeparator matches a T-SQL/sqlcmd "GO" batch-separator line: the
 // ENTIRE trimmed line must be "GO" (case-insensitive) — this word-boundary
 // requirement (immediately followed by only whitespace then end-of-line/EOF)
@@ -476,25 +495,47 @@ var reDelimiterDirective = regexp.MustCompile(`(?i)^[ \t]*DELIMITER[ \t]+([^\w\s
 // "GOTO" or a column literally named "go".
 var reGoBatchSeparator = regexp.MustCompile(`(?i)^[ \t]*GO[ \t]*(\r?\n|$)`)
 
+// reGoBatchSeparatorCR is reGoBatchSeparator for a CR-only file (ADR 0099).
+var reGoBatchSeparatorCR = regexp.MustCompile(`(?i)^[ \t]*GO[ \t]*(\r|$)`)
+
 // isAtLineStart reports whether s[i] begins a new line (i==0 or the previous
-// byte is '\n'). Both DELIMITER-directive and GO-batch-separator recognition
-// are gated on this: they only ever fire between statement content and the
-// start of a line, never with a string, comment, or quoted identifier
-// straddling the boundary — every such token is fully consumed in a single
-// loop iteration elsewhere in split(), so i is never left mid-token when this
-// check runs.
-func isAtLineStart(s string, i int) bool {
-	return i == 0 || s[i-1] == '\n'
+// byte is the file's line break, eol). Both DELIMITER-directive and
+// GO-batch-separator recognition are gated on this: they only ever fire
+// between statement content and the start of a line, never with a string,
+// comment, or quoted identifier straddling the boundary — every such token is
+// fully consumed in a single loop iteration elsewhere in split(), so i is never
+// left mid-token when this check runs.
+func isAtLineStart(s string, i int, eol byte) bool {
+	return i == 0 || s[i-1] == eol
+}
+
+// lineBreakOf decides a file's line break once, for the whole file (ADR 0099).
+// A file that holds a line feed breaks its lines there, and a carriage return
+// directly before one belongs to that break (CRLF); a lone carriage return in
+// such a file is no line break. A file that holds no line feed and at least one
+// carriage return (CR line endings) breaks its lines at the carriage return.
+// split() counts lines, ends line comments and starts lines with the byte it
+// returns, inside strings, quoted identifiers, dollar-quoted bodies and comments
+// included.
+func lineBreakOf(s string) byte {
+	if strings.IndexByte(s, '\n') < 0 && strings.IndexByte(s, '\r') >= 0 {
+		return '\r'
+	}
+	return '\n'
 }
 
 // matchDelimiterDirective returns the byte length to advance and the new
 // terminator token when s[i:] is a DELIMITER directive line at the start of
 // a line, or ok=false otherwise.
-func matchDelimiterDirective(s string, i int) (advance int, newTerm string, ok bool) {
-	if !isAtLineStart(s, i) {
+func matchDelimiterDirective(s string, i int, eol byte) (advance int, newTerm string, ok bool) {
+	if !isAtLineStart(s, i, eol) {
 		return 0, "", false
 	}
-	m := reDelimiterDirective.FindStringSubmatch(s[i:])
+	re := reDelimiterDirective
+	if eol == '\r' {
+		re = reDelimiterDirectiveCR
+	}
+	m := re.FindStringSubmatch(s[i:])
 	if m == nil {
 		return 0, "", false
 	}
@@ -503,9 +544,12 @@ func matchDelimiterDirective(s string, i int) (advance int, newTerm string, ok b
 
 // matchGoBatchSeparator returns the byte length to advance when s[i:] is a
 // standalone "GO" batch-separator line at the start of a line, or 0 otherwise.
-func matchGoBatchSeparator(s string, i int) int {
-	if !isAtLineStart(s, i) {
+func matchGoBatchSeparator(s string, i int, eol byte) int {
+	if !isAtLineStart(s, i, eol) {
 		return 0
+	}
+	if eol == '\r' {
+		return len(reGoBatchSeparatorCR.FindString(s[i:]))
 	}
 	return len(reGoBatchSeparator.FindString(s[i:]))
 }

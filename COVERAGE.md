@@ -2259,6 +2259,50 @@ exists to prevent — so they get their own answer
     where a file yielding nothing is the ordinary case — so a BOM-less UTF-16
     **source** file (not schema file) is still read as-is and still yields
     nothing, silently.
+  - *Line endings (ADR 0099).* A SQL schema file saved with **CRLF** or
+    **CR-only** line endings is read as the same file with LF endings. The line
+    break is decided once per **file**. A file that holds a line feed breaks its
+    lines at the line feed, and a carriage return directly before one belongs
+    to that break (CRLF); a lone carriage return in such a file is no line
+    break — it counts no line, ends no `--` comment and starts no line for a
+    `GO` or `DELIMITER` directive or a migration tool's up/down marker — and
+    outside quoted content it separates words as a space does. A file with no
+    line feed and at least one carriage return breaks its lines at the carriage
+    return: it ends a `--` comment, starts those lines and counts a line.
+    Outside quoted content the tokenizer hands the statement to the reader with
+    a line feed at every line break, so every word the reader separates is the
+    LF twin's word.
+    Before this, the reader's word scans did not stop at a carriage return: in
+    a CRLF or CR file `CONSTRAINT` followed by a line break and a name read as a
+    column named `CONSTRAINT` holding the unique or the primary key, on a table
+    reported as proven, and `ALTER TABLE … ADD` followed by a line break and
+    `COLUMN` lost the column (the table marked as not reduced); in a CR-only
+    file a `--` comment ran to the end of the file, every position was line 1,
+    and `c INT` followed by a line break and `UNIQUE` lost the uniqueness. A
+    carriage return **inside** a string literal, a quoted identifier or a
+    PostgreSQL dollar-quoted body is content and is kept as it is, so a
+    function body written with CRLF keeps those bytes: over the 42 constructed
+    shapes and 31 fixture sets of the line-ending tests, under three dialects,
+    7 of the 219 CRLF cases differ from their LF twin, all only in the text of
+    a view, routine or trigger body.
+  - *What still differs, in CR-only files only.* (1) A position inside a
+    statement that comes after a line break written inside a string literal, a
+    quoted identifier or a dollar-quoted body is counted short by those breaks
+    (the statement's own line, and every later statement's, are right). (2) The
+    source line a finding's or surface item's fingerprint and snippet are read
+    from is cut at line feeds only, so in a CR-only file an item on line 1 gets
+    the whole file as its snippet and is hashed from it, and an item on line 2
+    or later has an empty snippet and the fingerprint of an empty line: items
+    of one rule on line 2 or later of one file share one fingerprint, so
+    accepting one of them in the baseline acknowledges them all, and an
+    accepted baseline entry for such an item stops matching once, because
+    before this change every item of a CR-only file was placed on line 1 and
+    hashed the whole file. (3) The whitespace-and-comments test above ends a
+    `--` comment at a line feed only, so a CR-only file that declares no
+    schema — only data or permissions, or nothing codefit recognizes — and
+    opens with a `--` comment is reported under the benign comment-only reason
+    instead of its own: still reported, never silent. A CRLF file has none of
+    these three; its one difference is the quoted content above.
 - **PII coverage is PARTIAL — an open design question, not a settled exclusion.** [id: db.pii-coverage-partial]
   DB-053 asks exactly one question, *"is this **secret** sitting in plaintext?"*,
   and its vocabulary is built for that: `password`, `passwd`, `pwd`, `secret`,
@@ -2527,10 +2571,7 @@ exists to prevent — so they get their own answer
     no `KEY` right after it (`KEY` missing, or separated from it by a tab, two
     or more spaces or a line break) marks the table with the
     statement-could-not-be-reduced reason, where its twin reads a column named
-    `PRIMARY` or `FOREIGN` and stays proven; in a file with CR line endings
-    only, where nothing but the line break separates a column's type from
-    `CONSTRAINT` and its keyword, the type reads both words, as the twin's type
-    reads its keyword (both unknown); a column-level
+    `PRIMARY` or `FOREIGN` and stays proven; a column-level
     `c INT CONSTRAINT FOREIGN KEY REFERENCES p (id)` keeps the column's type
     `INT` where its twin, SQL Server's inline `FOREIGN KEY REFERENCES` form,
     reads `FOREIGN KEY` into the type, unmapped (both keep the foreign key), and
@@ -2538,11 +2579,7 @@ exists to prevent — so they get their own answer
     item glued by a missing comma whose `FOREIGN KEY` carries a quoted index
     name; the name MySQL generates for such a constraint (`t_ibfk_1`,
     `t_chk_1`) is not derived, so a drop by that name is read as the drop of an
-    unknown name; a **named** constraint whose name follows `CONSTRAINT` after a
-    CRLF or CR line break is still read as before ADR 0098: in a body or an
-    `ALTER TABLE … ADD` as a column named `CONSTRAINT`, the table proven (a
-    `UNIQUE` lands on that column), and at column level with the word and the
-    name read into the column's type, unknown; a named
+    unknown name; a named
     `NOT NULL` constraint dropped by name leaves the column's nullability as it
     was (no rule reads it); T-SQL's `ALTER TABLE … ADD CONSTRAINT <name> DEFAULT
     … FOR <column>` is not reduced (as before), so a later drop of that name

@@ -15,6 +15,29 @@ All notable changes to codefit are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **A SQL migration saved with Windows (CRLF) or classic Mac (CR) line endings is read as the
+  same file with LF endings.** The SQL parser's word scans did not stop at a carriage return,
+  so a keyword right before a line break was read with the carriage return glued to it. In a
+  CRLF or CR file, `CONSTRAINT` followed by a line break and a name was read as a column named
+  `CONSTRAINT` holding the unique or the primary key, on a table reported as proven (nothing
+  was reported), and `ALTER TABLE … ADD` followed by a line break and `COLUMN` lost the column;
+  in a CR-only file a `--` comment ran to the end of the file, every item was placed on line 1,
+  and `c INT` followed by a line break and `UNIQUE` lost the uniqueness. The line break is now
+  decided once per file: a file that holds a line feed breaks its lines there (a carriage
+  return right before one belongs to it), and a lone carriage return in such a file is no line
+  break but whitespace between words; a file with no line feed breaks its lines at the
+  carriage return. Outside quoted content the statement reaches the parser with a line feed at
+  every line break; a carriage return inside a string literal, a quoted identifier or a
+  PostgreSQL dollar-quoted body is kept as content, so a CRLF body keeps those bytes. A file
+  with no carriage return is read exactly as before, and in a file that holds a line feed every
+  line number, snippet and fingerprint is the one main reports, except where main glued a
+  carriage return to a word and misread it. Three differences remain in CR-only files and are
+  declared in `db.schema-file-encoding`: a position after a line break written inside quoted
+  content is counted short; an item on line 1 gets the whole file as snippet and fingerprint,
+  and items of one rule on line 2 or later share the fingerprint of an empty line, so accepting
+  one in the baseline acknowledges them all (and an accepted entry for such an item stops
+  matching once); and a file that declares no schema and opens with a `--` comment is reported
+  as comment-only. See ADR 0099.
 - **A constraint written with no name after `CONSTRAINT` is read as the constraint it is.**
   MySQL and MariaDB accept a constraint whose name is omitted, as in `ALTER TABLE t ADD
   CONSTRAINT FOREIGN KEY (c) REFERENCES p (id)`, `CONSTRAINT UNIQUE KEY (c)` or
