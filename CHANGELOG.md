@@ -41,6 +41,14 @@ All notable changes to codefit are documented here. The format is based on
   that point, and the regenerated file would then have dropped its settings without a word. The
   report now prints the loader's error under `Config:` and still regenerates the file.
 
+### Documentation
+- **The known issue about TypeScript findings that differ between identical runs
+  ([#188](https://github.com/codefit-cli/codefit/issues/188)) now says what was
+  re-measured on `gotreesitter` `v0.54.0`.** On the issue's two generated files the
+  counts did not differ over 40 runs, each file was read whole, and the same harness
+  re-observed the old variation on `v0.20.2`; the dated update is in the
+  `[0.3.0-alpha.2]` *Known issues*. The issue stays open.
+
 ### Fixed
 - **CI again compiles `./cmd/codefit` for `linux/arm64` and `windows/amd64` the way
   `go install …@latest` builds it, and runs the self-audit uncached.** Since `v0.3.0-alpha.2`
@@ -960,7 +968,22 @@ says what a user observes and where the limit is declared.
   previous parser (`gotreesitter` `v0.20.2`) and not re-measured with `v0.54.0`.
   Such a stop is now listed in `parse_incomplete` (see *Fixed*), so the response
   says the file was not read whole; the count can still differ. Declared only
-  here.
+  here. *(Update, 2026-12-10: re-measured with `gotreesitter` `v0.54.0`, the
+  parser this tag ships, on the issue's two generated files, `let.ts` and
+  `object.ts`, generated with the issue's script and matching its md5 sums. Four
+  arrangements, 10 runs each, every run a separate process: each file alone, and
+  both files in one process in both orders. Every run gave 2,758 `SEC-001` for
+  each file, the last on line 3,558, the last line of the file, and the parse
+  status was complete for both files in every run, so neither was listed in
+  `parse_incomplete`. Five consecutive `codefit-scan-security` calls to one
+  `codefit mcp serve` process over a project holding both files gave the same
+  counts and an empty `parse_incomplete`. The same harness on the last commit
+  that pinned `v0.20.2` re-observed the old behaviour: `object.ts` gave 2,172 in
+  7 of 10 runs and 1,418 in 3 when parsed after `let.ts`, and 1,418 in all 10
+  runs alone or first. So the counts did not differ in these 40 runs on
+  `v0.54.0`, where on these inputs the parse no longer stops early. A file that
+  still reaches the parser's memory budget on `v0.54.0` was not measured, and the
+  cause of the old variation was not identified.)*
 - **GitHub's "latest" release and `go install …@latest` still resolve to
   `v0.2.9`**, built with Go `1.25.12` and carrying the standard-library
   vulnerabilities closed in `v0.3.0-alpha.1` and in this tag, because both skip
