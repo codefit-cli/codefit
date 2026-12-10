@@ -20,12 +20,20 @@ Call `codefit-scan-all` with:
 - `language`: "go"
 
 Read `blocked` before you call anything clean:
-- `blocked: true` — a critical security finding is in what was audited.
+- `blocked: true` — a critical security finding no acceptance covers is in what was audited.
 - `blocked: null` — the security dimension was NOT measured (`security.measured: false`).
   That is not an all-clear: nobody looked at the code.
 - With `changed_files` it covers only the scanned slice (below).
-- Accepting a critical with `codefit-baseline-accept` does NOT clear `blocked` today: it
-  stays `true`. Say so to the human instead of promising it will clear.
+- A security finding accepted with `codefit-baseline-accept` stops blocking and stops lowering the
+  score, and is named under `accepted` (fingerprint, rule, current severity, file, every line,
+  reason, date; `count` is complete, `withheld` declares any acceptance not printed). An
+  acceptance with a blank reason, a `by` other than `human`, or a contradicting duplicate
+  entry is ignored. Editing the line ends the acceptance, even
+  adding or removing one space between two tokens (as a formatter may), and so does moving
+  or renaming its file; indentation, trailing whitespace and the whitespace inside an
+  existing gap do not.
+  When you report `blocked: false`, name what `accepted` lists: it is not blocking because it
+  was accepted, not because it is gone.
 
 ## Narrow a scan to the files you changed (optional)
 Add `changed_files` — the project-relative paths you touched — to audit ONLY those files.
@@ -189,7 +197,9 @@ manages it and reports a delta — act on what's new:
   had no gap before and has one now (an acknowledgement on it is dropped once a response
   names it);
   `cause: "unrecorded"` (also counted in `baseline.reopened_unrecorded`) means the entry
-  predates the gap record — it has a gap now, but codefit does not claim it changed. Either
+  carries no gap record — written before codefit stored one, re-saved by an older codefit, or
+  reset by an accept (accepting turns a recorded "no gap" into no record, so the acceptance is
+  kept) — it has a gap now, but codefit does not claim it changed. Either
   way it is shown until a response names its endpoint, and is `known` after that.
   NOT caught: a helper's own body that stops checking, one recognized guard swapped for
   another, and app-level middleware or global guards — codefit reads the handler body only.
@@ -197,11 +207,15 @@ manages it and reports a delta — act on what's new:
   they show on every scan until accepted. `baseline.affirmations_shown` counts them.
 - To act on items, get their fingerprints from `codefit-baseline-list` (use
   `filter: "known"` for items not yet accepted) — do NOT read the `.codefit-baseline` file.
-- When the HUMAN decides an item is a false positive or accepted debt, call
-  `codefit-baseline-accept` with its `fingerprint` and the human's reason. ONLY when the
-  human said so in the conversation — NEVER accept an item on your own. Only items in the
-  baseline can be accepted: a new item on an endpoint the budget withheld is not there
-  until a response names it.
+- Call `codefit-baseline-accept` ONLY for a finding the developer explicitly asked to accept
+  in the conversation (a false positive or accepted debt), with its `fingerprint` and the
+  developer's reason — NEVER accept an item on your own. Tell the developer the consequence
+  first: an accepted security finding stops blocking and stops lowering the score in later
+  scans, until the line is edited (even one space added or removed between two tokens;
+  indentation, trailing whitespace and the whitespace inside an existing gap do not count) or
+  its file moved or renamed. codefit cannot verify who called the tool — it records `by: human` whoever
+  did — so the discipline is yours. Only items in the baseline can be accepted: a new item
+  on an endpoint the budget withheld is not there until a response names it.
 - After a refactor, items the fix removed appear in `baseline.gone_candidates`. Confirm with a
   FULL `codefit-scan-all` (no `changed_files`), then call `codefit-baseline-prune` to drop them.
   NEVER prune off a partial scan: a scan that did not open a file has no evidence its items are

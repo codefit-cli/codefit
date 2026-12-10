@@ -71,21 +71,30 @@ type Finding struct {
 	// over mapped surface rather than a deterministic match.
 	Probabilistic bool `json:"probabilistic"`
 	// RequiresConsent is true for critical security findings, which cannot be
-	// silenced with a plain ignore — they need an explicit ConsentRecord.
+	// silenced with a plain ignore. What unblocks one today is an acceptance
+	// recorded with codefit-baseline-accept (see Baselined), not a
+	// ConsentRecord: nothing in production builds one.
 	RequiresConsent bool `json:"requires_consent"`
-	// Baselined is true when the finding is pre-existing debt recorded in a
-	// baseline snapshot; baselined findings never trigger the deploy block.
+	// Baselined is true when a valid acceptance in .codefit-baseline covers the
+	// finding (baseline.MarkAccepted, ADR 0100), set by the scan handlers after
+	// the sensor returns. A baselined finding neither triggers the block nor
+	// lowers its dimension's score (scoring.IsBlocked, scoring.DimensionScore).
 	Baselined bool `json:"baselined,omitempty"`
-	// Suppressed, when non-nil, holds the consent under which a finding was
-	// accepted and silenced.
+	// Suppressed, when non-nil, holds a consent under which a finding was
+	// accepted and silenced. Nothing in production sets it today: the
+	// `.codefit.yaml` consent path was never built, and `ignore.findings` /
+	// `ignore.paths` are read by nothing (ADR 0100). scoring honours it if set.
 	Suppressed *ConsentRecord `json:"suppressed,omitempty"`
 	// Fingerprint is the content identity used by the baseline (see Fingerprint).
 	// It is a one-way hash, safe to commit. Empty until stamped at the scan boundary.
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// ConsentRecord is the committed record that a critical security finding was
-// reviewed and explicitly accepted. It lives in .codefit.yaml as an audit trail.
+// ConsentRecord is the shape of a consent that would suppress a critical
+// security finding. It is declared, not produced: no code path reads one from
+// .codefit.yaml or builds one today. The acceptance codefit does record lives
+// in .codefit-baseline as baseline.Ack and reaches a finding as Baselined
+// (ADR 0100).
 type ConsentRecord struct {
 	AcceptedBy string `json:"accepted_by"`
 	AcceptedAt string `json:"accepted_at"`

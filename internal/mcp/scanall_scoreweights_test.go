@@ -215,10 +215,7 @@ func TestScanAll_ScoreWeights_Absent_ByteIdenticalToPreChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleScanSecurity: %v", err)
 	}
-	if resp.Blocked == nil || *resp.Blocked != secResp.Blocked {
-		got, _ := json.Marshal(resp.Blocked)
-		t.Errorf("scan-all blocked = %s, scan-security blocked = %v over the same files", got, secResp.Blocked)
-	}
+	assertScanAllMatchesScanSecurity(t, resp, secResp)
 	live = []byte(stripKey(t, live, "blocked"))
 	gotStripped := stripKey(t, []byte(stripKey(t, []byte(stripKey(t, live, "security")), "summary")), "db")
 	wantStripped := stripKey(t, []byte(stripKey(t, []byte(stripKey(t, golden, "security")), "summary")), "db")

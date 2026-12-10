@@ -251,10 +251,7 @@ func TestScanAll_TypeScriptHappyPath_OnlyDiffIsAddedSecurityKey(t *testing.T) {
 			if err != nil {
 				t.Fatalf("HandleScanSecurity: %v", err)
 			}
-			if resp.Blocked == nil || *resp.Blocked != secResp.Blocked {
-				got, _ := json.Marshal(resp.Blocked)
-				t.Errorf("scan-all blocked = %s, scan-security blocked = %v over the same files", got, secResp.Blocked)
-			}
+			assertScanAllMatchesScanSecurity(t, resp, secResp)
 			strip := func(t *testing.T, raw []byte) string {
 				t.Helper()
 				raw = stripAddedBaselineKeys(t, raw)

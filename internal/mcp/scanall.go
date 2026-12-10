@@ -131,9 +131,11 @@ type ScanAllResponse struct {
 	// Blocked is codefit-scan-security's `blocked`, reported by scan-all: true
 	// when the security findings of THIS run hold a critical that
 	// scoring.IsBlocked counts. It is computed by that same core function over
-	// the security sensor's own result (secRes.Findings) — never re-implemented
-	// here, never read back off the rendered buckets — so for the same files
-	// scan-all and scan-security cannot disagree.
+	// the security sensor's own result (secRes.Findings), after
+	// baseline.MarkAccepted marked the accepted ones (ADR 0100) — never
+	// re-implemented here, never read back off the rendered buckets — so for the
+	// same files and the same baseline scan-all and scan-security cannot
+	// disagree.
 	//
 	// The key is ALWAYS present (no omitempty): an absent `blocked` is read by
 	// an agent as "not blocked", which is exactly the false all-clear this
@@ -169,15 +171,17 @@ type ScanAllResponse struct {
 	//     looked at.
 	//   - every error return (config, baseline, scope validation, missing
 	//     weights, nothing measurable, baseline save): no response at all.
+	//   - a critical with a valid acceptance in .codefit-baseline: false for
+	//     it, in both tools (ADR 0100). The finding is marked Baselined right
+	//     after the sensor returns and named in `accepted`, so a `false` never
+	//     stands beside a critical the response does not mention. An acceptance
+	//     with a blank reason, a `by` other than human, or a contradicting
+	//     duplicate entry is not valid and the critical still blocks.
 	//
 	// What `blocked` does NOT reflect (declared, not hidden):
 	//
-	//   - a critical a human ACCEPTED in the baseline, or consented, still
-	//     blocks: nothing in production sets Finding.Baselined or
-	//     Finding.Suppressed, so scoring.IsBlocked never sees the acceptance.
-	//     That is scan-security's behaviour too; making acceptance unblock is a
-	//     separate change made in both tools at once (S2 of the false-all-clears
-	//     feature).
+	//   - a consent in .codefit.yaml: nothing reads one (ADR 0100), so
+	//     Finding.Suppressed is never set.
 	//   - an agent's persisted `vulnerable` verdict, at any severity: it reaches
 	//     the score (verdictFindings) and never `blocked`, which stays reserved
 	//     for what codefit affirms deterministically (PRD §18).
@@ -185,8 +189,16 @@ type ScanAllResponse struct {
 	//     the security dimension only.
 	//   - a security finding re-weighted below critical by path_criticality
 	//     (test, example) does not block.
-	Blocked  *bool         `json:"blocked"`
-	Baseline BaselineDelta `json:"baseline"`
+	Blocked *bool `json:"blocked"`
+	// Accepted names the security findings of this run an acceptance in
+	// .codefit-baseline covers — which is why they neither block nor lower the
+	// security score (ADR 0100). Absent when none is accepted, so an answer
+	// with no acceptance is byte-identical to the one before it existed. It is
+	// NOT subject to the byte budget that withholds endpoints: it prints at
+	// most MaxRenderedAccepted acceptances, its count is always complete, and a
+	// cut is declared in `withheld` and `withheld_note`.
+	Accepted *AcceptedBlock `json:"accepted,omitempty"`
+	Baseline BaselineDelta  `json:"baseline"`
 	// Budget declares the response's own byte budget and whether anything was
 	// withheld to meet it. ALWAYS present, including when nothing was withheld: an
 	// agent must be able to tell a complete list from a cut one by reading the
@@ -627,6 +639,13 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 			return ScanAllResponse{}, nil, nil, err
 		}
 	}
+	// The acceptances are applied HERE (ADR 0100): right after the security
+	// sensor returns, with the baseline loaded once above (no second read), and
+	// before anything copies secRes.Findings — the endpoint aggregation, the
+	// summary and the scored slice below all take copies. `blocked` and the
+	// score are then computed from the same marked findings. A nil secRes
+	// (security not measured) marks nothing.
+	accepted := baseline.MarkAccepted(prev, secRes.Findings)
 	endpoints := report.AggregateEndpoints(secRes.Findings, secRes.Surface)
 
 	// DB runs only when database.schema_paths is configured (the dimension applies
@@ -757,7 +776,9 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 
 	// Scoring (ADR 0021), over RAW findings (not baseline-filtered) so the global
 	// equals the flat security score exactly when db is absent — no value
-	// regression. measured/scored were HOISTED above (see the nothing-measurable
+	// regression. RAW, not unmarked: an accepted security finding carries
+	// Baselined (MarkAccepted above), so it is in the slice and does not
+	// penalize, exactly as in codefit-scan-security (ADR 0100). measured/scored were HOISTED above (see the nothing-measurable
 	// guard).
 	//
 	// weights (roadmap P1-2): cfg.Report.ScoreWeights, when the user set it, IS
@@ -822,6 +843,7 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 		Summary:  summary,
 		Score:    score,
 		Blocked:  blockedFor(secRan, secRes),
+		Accepted: acceptedBlockFor(accepted, MaxRenderedAccepted),
 		Baseline: delta,
 		Actionable: ActionableSection{
 			Count: len(actionable),
@@ -846,9 +868,10 @@ func buildScanAll(req ScanAllRequest, scp scope.Scope, baselinePath string) (Sca
 
 // blockedFor is ScanAllResponse.Blocked (see the field for the census): nil
 // when the security dimension did not run — not measured, never false — and
-// otherwise scoring.IsBlocked over the security sensor's RAW findings, the
-// exact call codefit-scan-security makes. Not the scored set: that one also
-// carries agents' verdicts, which must never block.
+// otherwise scoring.IsBlocked over the security sensor's findings as
+// baseline.MarkAccepted left them, the exact call codefit-scan-security makes.
+// Not the scored set: that one also carries agents' verdicts, which must never
+// block.
 func blockedFor(secRan bool, secRes findings.SensorResult) *bool {
 	if !secRan {
 		return nil
