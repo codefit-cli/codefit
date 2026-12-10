@@ -143,7 +143,9 @@ under `report.score_weights`. A key codefit dropped would be a setting you belie
 applies and does not — a misspelled `test_severity: keep` once made a blocked
 project answer `blocked: false`. Every tool that reads the config answers an error
 naming each such key by its path and line, all of them at once: remove it, or fix
-its spelling or nesting.
+its spelling or nesting. If the file also has an error that stops it from being read
+at all — a wrong type, a duplicate key, a syntax error — only that error is shown,
+and the unknown keys are reported once it is fixed.
 
 An `ignore` section is refused the same way, with its own message: it has no effect
 in this version of codefit — nothing reads `ignore.paths` or `ignore.findings`, so it

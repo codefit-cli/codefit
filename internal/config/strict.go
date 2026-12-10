@@ -36,7 +36,10 @@ import (
 // WHY NOT yaml.v3's KnownFields. Its errors name Go types ("field x not found
 // in type config.SecuritySensor") and lines but not the YAML path, and their
 // text is yaml.v3's to change. TestStrictPassRejectsEverythingKnownFieldsRejects
-// proves this walk never accepts a key KnownFields rejects.
+// cross-checks this walk against KnownFields on a fixed corpus: on every body
+// there, a key KnownFields rejects is rejected here too. It is a cross-check
+// on the forms the corpus holds, not a proof for every YAML file; an alias
+// used as a mapping key was one form outside it until it was added.
 //
 // WHAT IT DOES NOT CATCH (declared in ADR 0101, pinned in
 // TestStrictLoadDeclaredNonCoverage): a declared key no code reads still loads
@@ -147,8 +150,9 @@ func (w *keyWalker) walk(node *yaml.Node, t reflect.Type, path string) {
 		}
 		fields := declaredFields(t)
 		w.pairs(node, func(key, value *yaml.Node) {
-			p := joinPath(path, key.Value)
-			ft, ok := fields[key.Value]
+			name := keyName(key)
+			p := joinPath(path, name)
+			ft, ok := fields[name]
 			if !ok {
 				w.report(p, key.Line, path == "")
 				return
@@ -161,8 +165,9 @@ func (w *keyWalker) walk(node *yaml.Node, t reflect.Type, path string) {
 		}
 		vocab, closed := closedKeyVocabularies[path]
 		w.pairs(node, func(key, value *yaml.Node) {
-			p := joinPath(path, key.Value)
-			if closed && !slices.Contains(vocab, key.Value) {
+			name := keyName(key)
+			p := joinPath(path, name)
+			if closed && !slices.Contains(vocab, name) {
 				w.found = append(w.found, undeclaredKey{path: p, line: key.Line, msg: fmt.Sprintf(
 					"unknown key %q: it is not part of the .codefit.yaml format; %s takes only codefit's dimensions: %s",
 					p, lastSegment(path), strings.Join(vocab, ", "))})
@@ -208,6 +213,16 @@ func (w *keyWalker) pairs(node *yaml.Node, fn func(key, value *yaml.Node)) {
 		}
 		fn(key, value)
 	}
+}
+
+// keyName is the key a mapping key node decodes to. An alias used as a key
+// (`*a : v`) decodes as the value its anchor stands for, not as the anchor's
+// name, so it is resolved first; the caller keeps the line of the key itself.
+func keyName(key *yaml.Node) string {
+	for i := 0; key.Kind == yaml.AliasNode && key.Alias != nil && i < 64; i++ {
+		key = key.Alias
+	}
+	return key.Value
 }
 
 // isMergeKey reports whether key is YAML's merge key, as yaml.v3 resolves it:

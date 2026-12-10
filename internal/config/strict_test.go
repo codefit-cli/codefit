@@ -150,6 +150,21 @@ var unknownKeyCases = []struct {
 		want: []located{{"defaults", 1}},
 	},
 	{
+		// An alias used as a mapping KEY decodes as the value it stands for
+		// ("foo"), not as the anchor's name. The key is reported resolved, at
+		// the line of the key.
+		name: "alias used as a mapping key",
+		body: strictHead + "  description: &test_severity foo\nsensors:\n  security:\n    *test_severity : keep\n",
+		want: []located{{"sensors.security.foo", 8}},
+	},
+	{
+		// An alias as a VALUE lands the anchored mapping under another type:
+		// test_severity is declared under security, not under review.
+		name: "alias lands a key under a type that does not declare it",
+		body: strictHead + "sensors:\n  security: &s\n    test_severity: keep\n  review: *s\n",
+		want: []located{{"sensors.review.test_severity", 7}},
+	},
+	{
 		name: "several unknown keys are all reported in one error",
 		body: strictHead +
 			"knowledge: {}\n" + // 5
@@ -227,7 +242,13 @@ func TestLoadRejectsIgnoreWithItsOwnMessage(t *testing.T) {
 		{"paths and findings", strictHead + "ignore:\n  paths: [\"src/**\"]\n  findings:\n    - id: SEC-001\n      reason: r\n", 5, nil},
 		{"empty mapping", strictHead + "ignore: {}\n", 5, nil},
 		{"null", strictHead + "ignore:\n", 5, nil},
+		// On main 3c78534 these three failed with a decode error naming the old
+		// type ("cannot unmarshal !!bool `true` into config.Ignore"); they now
+		// get the ignore message. The one exception to "existing errors keep
+		// their text", declared in ADR 0101.
 		{"a value the old type could not hold", strictHead + "ignore:\n  paths: \"src/keys.ts\"\n", 5, nil},
+		{"a scalar", strictHead + "ignore: true\n", 5, nil},
+		{"a list", strictHead + "ignore: [\"src/**\"]\n", 5, nil},
 		{"with another unknown key", strictHead + "knowledge: true\nignore:\n  paths: [\"src/**\"]\n", 6, []located{{"knowledge", 5}}},
 	}
 	for _, tc := range cases {
@@ -256,9 +277,12 @@ func TestLoadRejectsIgnoreWithItsOwnMessage(t *testing.T) {
 	}
 }
 
-// R5: the strict pass may never accept a key yaml.v3's own strict decoding
-// (KnownFields) rejects. Each body of the corpus is decoded both ways; when
-// KnownFields reports a field it does not know, Load must fail.
+// R5: a cross-check of the strict pass against yaml.v3's own strict decoding
+// (KnownFields) on a fixed corpus. Each body is decoded both ways; when
+// KnownFields reports a field it does not know, Load must fail. It covers the
+// forms the corpus holds, not every YAML file: a form outside it can still
+// disagree (an alias used as a mapping key did, until it was added below
+// through unknownKeyCases).
 //
 // The other direction is narrower on purpose: Load also rejects an unknown
 // score_weights dimension (a map, which KnownFields does not judge) and every
