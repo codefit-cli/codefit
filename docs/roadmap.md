@@ -898,6 +898,13 @@ that locked the old behaviour. What it does not do — database findings, consen
 `.codefit.yaml`, verifying who called accept — is declared in ADR 0100 and in
 [`docs/guide/tools.md`](guide/tools.md#accepted-findings).
 
+**The whole series is merged.** P0-17 was the first two specs of the false-all-clears
+series; all of it, PRs #200 to #215, is merged on `main` and recorded as
+`v0.3.0-alpha.3` in the CHANGELOG `[0.3.0-alpha.3]` section, with the fix for the server
+crash on an inline foreign key with no column list. What each correction does not catch is
+declared where its CHANGELOG entry points (`COVERAGE.md` and `codefit-coverage`, an ADR,
+or `internal/release/doc.go` for the CI lock); this entry does not repeat it.
+
 ---
 
 ## P1 — the user cannot tell how far codefit reaches

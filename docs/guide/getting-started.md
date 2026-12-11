@@ -11,12 +11,15 @@ correct version and needs no Go toolchain.
 
 ### Option A — download the release binary (recommended)
 
-> **Take `v0.3.0-alpha.2` or newer, and read this before clicking "latest".**
+> **Take `v0.3.0-alpha.3` or newer, and read this before clicking "latest".**
 > GitHub's `/releases/latest` link **hides pre-releases**, so it points at **`v0.2.10`**
 > (published 2026-12-02): a security patch on the `0.2` line with no source, rule or
 > output change relative to `v0.2.9`, built with Go `1.26.11`, which closes every
 > standard-library vulnerability named on this page — but it carries none of the `0.3`
-> work. Until `v0.2.10`, "latest" pointed at `v0.2.9`, built with Go `1.25.12`, a
+> work, and it **ends `codefit mcp serve` on a SQL migration with an inline foreign key
+> that has no column list** (`pid INT REFERENCES p`). `v0.3.0-alpha.1` and
+> `v0.3.0-alpha.2` crash on it too; `v0.3.0-alpha.3` is the first tag that reads it as
+> a foreign key. Until `v0.2.10`, "latest" pointed at `v0.2.9`, built with Go `1.25.12`, a
 > toolchain carrying **four standard-library vulnerabilities that codefit's own code
 > calls** (`net/url`, `crypto/tls`, `encoding/asn1`, `net/http`). They are closed from
 > `v0.3.0-alpha.1` on, along with `GO-2026-5024` in `golang.org/x/sys` that shipped
@@ -87,6 +90,10 @@ for a checkout build of `main` (`make build`):
   must be `1.27.4` or later to be free of those vulnerabilities;
 - **older Go with `GOTOOLCHAIN=local`**: the build is refused (`requires go >=
   1.26.11 (running go …; GOTOOLCHAIN=local)`).
+
+The Go version is not the only difference: `v0.2.10` still carries the SQL migration
+crash described under Option A, which `main` and `v0.3.0-alpha.3` fix. To get the fix
+with `go install`, name the tag (`…/cmd/codefit@v0.3.0-alpha.3`) instead of `@latest`.
 
 ### Verify the install
 
