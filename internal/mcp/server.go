@@ -160,9 +160,10 @@ func NewServer() *mcpsdk.Server {
 		"Check the project's dependencies for known vulnerabilities via OSV.dev (free, no API key). Reads EXACT versions from lockfiles (package-lock.json) and go.mod — it does NOT resolve package.json ranges; a manifest present without its lockfile is reported as a note, never guessed. Input: {root}. Returns the vulnerable dependencies with each vulnerability's CVE/GHSA id, severity, fixed version and references.",
 		HandleCheckCVEs)
 	addTool(s, string(ToolCheckPractices),
-		"Check a project against codefit's deterministic best-practice rules. Today only Go has practice rules, four of them: "+
+		"Check a project against codefit's deterministic best-practice rules. Today only Go has practice rules: "+
 			"PRAC-001 (a call's trailing return value discarded with `_`), PRAC-002 (`defer` inside a loop), PRAC-003 (the empty "+
-			"interface), PRAC-005 (`panic` outside package main); `coverage` names them, the excluded PRAC-004 with its reason, "+
+			"interface), PRAC-005 (`panic` outside package main), PRAC-006 (`os.Exit` or `log.Fatal*` outside func main); "+
+			"`coverage` names them, the excluded PRAC-004 with its reason, "+
 			"each rule's limits, and which source classified test paths. Input: {root, language, changed_files?}. "+
 			"`measured: false` — with `note` saying which, a null `score` and null `counts` — is NEVER a clean result: the "+
 			"language has no practice rules yet (every language but Go), there is no file with the provider's extensions under "+

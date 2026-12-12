@@ -41,6 +41,10 @@
       "status": "deterministic"
     },
     {
+      "id": "PRAC-006",
+      "status": "deterministic"
+    },
+    {
       "id": "surface.authz",
       "status": "reasoning"
     },

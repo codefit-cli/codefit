@@ -62,6 +62,14 @@ const limitPRAC005 = "PRAC-005 (go) fires on a call to `panic` in a file whose p
 	"`panic` (function, type, variable or constant) gets no hit; a declaration in another file of the " +
 	"package, or a local `panic := …` inside a function, is not seen, so that call still reads as the builtin."
 
+const limitPRAC006 = "PRAC-006 (go) fires on a call to `os.Exit`, `log.Fatal`, `log.Fatalf` or `log.Fatalln` " +
+	"anywhere but `func main` of package `main` — `init`, a helper of package `main` and a package-level " +
+	"function literal included — and is silent in a function literal written inside `func main` and in " +
+	"`func TestMain(m *testing.M)`, recognised by its signature, not by the file name. It does not see an " +
+	"exiting helper's call sites (the hit lands inside the helper), the Fatal methods of a `*log.Logger` value " +
+	"(needs types), third-party loggers' fatal calls, `syscall.Exit`, or `os.Exit` taken as a value. " +
+	limitImportResolution
+
 // practiceChecks runs every Go best-practice detector over a parsed file.
 func practiceChecks(p *parsed) []findings.Finding {
 	var out []findings.Finding
@@ -104,6 +112,7 @@ func practiceChecks(p *parsed) []findings.Finding {
 					"panic aborts the program; library code should return errors instead.",
 					"Return a wrapped error and let the caller decide."))
 			}
+			checkProcessExit(p, node, enclosingFuncDecl(ancestors), !isLibrary, add)
 		}
 		ancestors = append(ancestors, n)
 		return true
@@ -369,6 +378,67 @@ func enclosingFuncDecl(ancestors []ast.Node) *ast.FuncDecl {
 		}
 	}
 	return nil
+}
+
+// PRAC-006 -------------------------------------------------------------------
+
+// severityPRAC006 is PRAC-006's natural severity — the spec's proposal, pending
+// the owner's decision. It is named here once and nowhere else in the code.
+const severityPRAC006 = findings.SeverityLow
+
+// processExitFuncs are the standard-library calls that end the process: os.Exit,
+// and log.Fatal/Fatalf/Fatalln, each documented as "equivalent to Print…
+// followed by a call to os.Exit(1)" (go doc, Go 1.26.12).
+var processExitFuncs = map[string]map[string]bool{
+	"os":  {"Exit": true},
+	"log": {"Fatal": true, "Fatalf": true, "Fatalln": true},
+}
+
+// checkProcessExit flags a call that ends the process from anywhere but func
+// main of package main (Uber Go Style Guide, "Exit in Main"). The sources
+// disagree on log.Fatal — Google's best practices call it the reliable way to
+// stop on an invariant violation — so the message states the fact the rule
+// checked and never calls it a defect. fn is the nearest enclosing function
+// declaration: a function literal is judged by the declaration it is written
+// in. TestMain(m *testing.M) is exempt by its signature, never by the file
+// name: testing documents m.Run's result as an exit code to pass to os.Exit.
+func checkProcessExit(p *parsed, call *ast.CallExpr, fn *ast.FuncDecl, packageMain bool, add func(findings.Finding)) {
+	path, name, ok := p.calledPackageFunc(call)
+	if !ok || !processExitFuncs[path][name] {
+		return
+	}
+	if fn != nil && fn.Recv == nil && fn.Name != nil &&
+		((packageMain && fn.Name.Name == "main") || p.isTestMain(fn)) {
+		return
+	}
+	callee := path + "." + name
+	desc := callee + " is called outside func main of package main: the process ends here and deferred functions do not run."
+	if path == "log" {
+		desc = callee + " is called outside func main of package main: it logs, then calls os.Exit(1), so the " +
+			"process ends here and deferred functions do not run."
+	}
+	add(pracFinding(p, "PRAC-006", severityPRAC006, call.Pos(),
+		"Process exit outside main",
+		desc,
+		"If ending the program here is not intended, return an error to the caller and exit from main."))
+}
+
+// isTestMain reports whether fn is `func TestMain(m *testing.M)`, with testing
+// resolved through the file's imports.
+func (p *parsed) isTestMain(fn *ast.FuncDecl) bool {
+	if fn.Name.Name != "TestMain" || fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
+		return false
+	}
+	field := fn.Type.Params.List[0]
+	if len(field.Names) > 1 {
+		return false
+	}
+	star, ok := field.Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "M" && p.selectorPackagePath(sel) == "testing"
 }
 
 // PRAC-002 -------------------------------------------------------------------

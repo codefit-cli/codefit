@@ -175,7 +175,7 @@ checks.
   lockfile versions. `codefit-scan-all` does NOT run it; call it separately.
 - `codefit-check-practices` `{root, language, changed_files?}` — deterministic best-practice
   rules, a separate call: `codefit-scan-all` does NOT run them. For `go` it runs
-  `PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`. Pass `changed_files` to narrow the request; when the findings
+  `PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`, `PRAC-006`. Pass `changed_files` to narrow the request; when the findings
   exceed the response budget the tail is withheld (`budget.withheld` says how many), while
   `counts` and `score` still cover every finding. An answer with
   `measured: false` (a `note`, a null `score`) is not a clean result: nothing was checked.

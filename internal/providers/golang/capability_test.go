@@ -345,6 +345,8 @@ func TestCapability_EveryPracticesRuleDeclaresItsLimits(t *testing.T) {
 			"method"},
 		"PRAC-002": {"`goto`", "function called from a loop body"},
 		"PRAC-003": {"`F[any]`", "`any(x)`", "`case any:`", "another file"},
+		"PRAC-006": {"`func TestMain(m *testing.M)`", "not by the file name", "call sites", "`*log.Logger`",
+			"third-party", "`syscall.Exit`", "taken as a value", "dot import"},
 		"PRAC-005": {"`func init()`", "`MustParse`", "`mustLoad`", "`Mustard`", "bare `must`",
 			"recovered in the same", "package-level variable initializer", "`panic := …`", "another file"},
 	}
