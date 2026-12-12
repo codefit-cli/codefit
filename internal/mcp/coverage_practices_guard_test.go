@@ -76,15 +76,17 @@ func moduleGoFiles(t *testing.T, needle string, match func(*ast.File) bool) (pro
 	return production, tests
 }
 
-// practicesUses returns the files that use the AnalyzePractices method — any
-// selector `x.AnalyzePractices`, called or passed as a value. Declaring the
-// method (the interface field, a provider's method) is not a use.
+// practicesUses returns the files that use a practices analysis method — any
+// selector `x.AnalyzePractices` or `x.AnalyzePracticesFile` (the per-file form
+// with a parse status, providers.PracticesFileAnalyzer), called or passed as a
+// value. Declaring the method (the interface field, a provider's method) is not
+// a use.
 func practicesUses(t *testing.T) (production, tests []string) {
 	t.Helper()
 	return moduleGoFiles(t, "AnalyzePractices", func(f *ast.File) bool {
 		used := false
 		ast.Inspect(f, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "AnalyzePractices" {
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "AnalyzePractices" || sel.Sel.Name == "AnalyzePracticesFile") {
 				used = true
 			}
 			return !used

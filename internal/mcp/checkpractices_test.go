@@ -169,7 +169,7 @@ func TestCheckPractices_NothingAuditable(t *testing.T) {
 		assertNotMeasured(t, top, "There is no file with the go provider's extensions (.go) under root")
 		resp := checkPractices(t, ctx, session, map[string]any{"root": root, "language": "go"})
 		assertGoCoverage(t, resp.Coverage, "provider defaults")
-		if resp.Skipped == nil || resp.Skipped.Testdata != 1 {
+		if resp.Skipped == nil || resp.Skipped.Testdata == nil || *resp.Skipped.Testdata != 1 {
 			t.Errorf("the testdata file must be counted as skipped; got %+v", resp.Skipped)
 		}
 	})
@@ -253,7 +253,7 @@ func TestCheckPractices_MeasuredRun(t *testing.T) {
 	if resp.Scope == nil || resp.Scope.Mode != mcp.ScopeModeFull || resp.Scope.Audited != 3 || resp.Scope.AuditableTotal != 3 {
 		t.Errorf("scope = %+v, want full, 3 of 3 (the generated file is opened)", resp.Scope)
 	}
-	if resp.Skipped == nil || resp.Skipped.Testdata != 1 || resp.Skipped.Generated != 1 ||
+	if resp.Skipped == nil || resp.Skipped.Testdata == nil || *resp.Skipped.Testdata != 1 || resp.Skipped.Generated != 1 ||
 		!slices.Equal(resp.Skipped.GeneratedFiles, []string{"gen/gen.go"}) || resp.Skipped.Note == "" {
 		t.Errorf("skipped = %+v, want testdata 1, generated [gen/gen.go], a note", resp.Skipped)
 	}
