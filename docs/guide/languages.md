@@ -30,8 +30,10 @@ Full breakdown: [Status](#status--phase-2-the-database-dimension-olap-closed) ·
 **Phase 2 is the last phase that CLOSED. Phase 3 has started, and part of it is
 usable today**: the finding cache and `changed_files` scoping (H0), and the closing
 protocol (H4) — the agent records what it reasoned, `scan-all` hands it back, and a
-confirmed still-present problem counts in the score. The rest of Phase 3 — the
-practices, tests/regression and deep-review dimensions — is **not built**, and the
+confirmed still-present problem counts in the score. The practices dimension is
+**partly built**: `codefit-check-practices` runs four best-practice rules for **Go
+only**, and `codefit-scan-all` does not run them. The tests/regression and
+deep-review dimensions are **not built**, and the
 phase does not close until `codefit-review-code` exists. See
 [docs/roadmap.md](../roadmap.md).
 
@@ -167,9 +169,8 @@ Concretely, on `main` — so you know exactly what to expect without reading
 [COVERAGE.md](../../COVERAGE.md) in full:
 
 - **Languages — reach is per dimension, not per project.** Deterministic security
-  rules and surface mapping run on TypeScript / TSX only. Go's provider is used
-  internally for codefit's own CI self-audit — not exposed to a Go user's
-  project. The **database dimension bullet below is language-independent**: it
+  rules and surface mapping run on TypeScript / TSX and, narrower, on Go (see
+  [Supported languages](#supported-languages)). The **database dimension bullet below is language-independent**: it
   runs for any project (Go, Python, anything) that declares
   `database.schema_paths`, because its schema parser resolves by the schema
   file's shape, not by the app's language.
@@ -189,6 +190,13 @@ Concretely, on `main` — so you know exactly what to expect without reading
   loop over a literal 3-element array is enumerated exactly like one over an unbounded
   query result, with the iterated source named as a fact so the agent dismisses it at a
   glance.
+- **Best practices (Go only, standalone).** `codefit-check-practices` runs four
+  deterministic Go rules — `PRAC-001` (a trailing return value discarded with `_`),
+  `PRAC-002` (`defer` inside a loop), `PRAC-003` (the empty interface), `PRAC-005`
+  (`panic` outside package `main`). Files under `testdata` and generated files are
+  not checked and are counted; a file that does not parse is listed, not fatal. It
+  is **not** run by `codefit-scan-all`. Every other language answers
+  `measured: false` — not measured, never a clean result.
 - **Dependency CVEs.** `codefit-check-cves` checks dependencies against
   [OSV.dev](https://osv.dev) (free, no API key) using the **exact** versions from
   `package-lock.json` / `go.mod` — never guessed from `package.json` ranges (no
@@ -380,8 +388,8 @@ switched-off run does.
 
 | Language / Ecosystem | Status |
 | --- | --- |
-| **Go** | `codefit-scan-security`, `codefit-scan-endpoint`, and `codefit-scan-all` audit Go code: **6** declared deterministic security rules (hardcoded secrets, SQL injection by string concatenation, OS command injection by string concatenation, an env var read without a default, insecure `math/rand` fed into a security value, weak hashing with MD5/SHA-1) and **1 of 4** surface categories mapped (`authz` — HTTP handlers; IDOR, over-fetching, and N+1 are not mapped for Go). Every `codefit-coverage`/scan response for Go states this reach explicitly (a `surface_coverage` field naming what was mapped and what was not), never a bare pass/fail. `codefit-scan-all` also audits the DB dimension (schema-only) when `database.schema_paths` is configured. |
-| **TypeScript / Next.js / Express / Fastify / NestJS / Prisma** | Deterministic security rules (5 categories, any TS file) + surface mapping (IDOR, authz, over-fetching, N+1) for Next.js App Router, Server Actions, Express, Fastify, and NestJS. Cross-file resource access is signalled (`indirect_access`), not followed. Validated against real Next.js, Express/Prisma, and NestJS/Prisma backends. |
+| **Go** | `codefit-scan-security`, `codefit-scan-endpoint`, and `codefit-scan-all` audit Go code: **6** declared deterministic security rules (hardcoded secrets, SQL injection by string concatenation, OS command injection by string concatenation, an env var read without a default, insecure `math/rand` fed into a security value, weak hashing with MD5/SHA-1) and **1 of 4** surface categories mapped (`authz` — HTTP handlers; IDOR, over-fetching, and N+1 are not mapped for Go). Every `codefit-coverage`/scan response for Go states this reach explicitly (a `surface_coverage` field naming what was mapped and what was not), never a bare pass/fail. `codefit-scan-all` also audits the DB dimension (schema-only) when `database.schema_paths` is configured. `codefit-check-practices` runs **4** best-practice rules (`PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`); `codefit-scan-all` does not run them. |
+| **TypeScript / Next.js / Express / Fastify / NestJS / Prisma** | Deterministic security rules (5 categories, any TS file) + surface mapping (IDOR, authz, over-fetching, N+1) for Next.js App Router, Server Actions, Express, Fastify, and NestJS. Cross-file resource access is signalled (`indirect_access`), not followed. Validated against real Next.js, Express/Prisma, and NestJS/Prisma backends. No practice rules yet: `codefit-check-practices` answers `measured: false`. |
 | Java / Spring | Roadmap |
 | Python / FastAPI / Django | Roadmap |
 
