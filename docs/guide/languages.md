@@ -8,12 +8,14 @@
 ### What runs today, before you install
 
 Reach is **per dimension AND per language**, and this is the first thing to know —
-not a footnote. Two of the five dimensions codefit is scoped to audit ship today:
+not a footnote. Two of the six dimensions codefit is scoped to audit ship today, and a third —
+best practices — runs for Go only, outside `codefit-scan-all`:
 
 | dimension | what runs on `main` |
 |---|---|
 | **Security** (rules + surface mapping) | **TypeScript** — 4 of 4 surface categories · **Go** — 6 rules, 1 of 4 categories (`authz`) · **any other language: refused with an error**, never a false all-clear |
 | **Database** (schema structure) | **any language** — the schema parser resolves by file shape (`.prisma` / `.sql`), never by your project's language |
+| **Practices** (best-practice rules) | **Go** — 7 rules, run only by the standalone `codefit-check-practices`; `codefit-scan-all` does **not** run them, so `by_dimension.practices` stays `null` · **any other language: `measured: false`** ("not measured", with a note), never a clean result |
 | Complexity · Regression risk · Deep-review quality | **not built** — no sensor exists; they are scope, not capability |
 
 So: a Python or Java backend gets the **database** dimension audited if it declares
@@ -159,7 +161,8 @@ by design (surface is a question for the agent, so it is never scored) but reads
 **literal values in the query model** — carrying the WHERE's literals so the
 cross can infer cardinality from usage (a `String` used as an enum, a `DateTime` used
 as a flag) and tell an equality filter from a range, the two field-observed limits of
-the index-vs-query cross; Phase 3 code review / best practices / tests; Phase 4
+the index-vs-query cross; Phase 3 code review / tests, and best practices beyond Go
+and inside `codefit-scan-all`; Phase 4
 knowledge packs + `update`.
 See the [PRD](../PRD-codefit-v1.4.md) §25 and [VERSIONING.md](../../VERSIONING.md).
 

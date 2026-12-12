@@ -276,7 +276,8 @@ Requirements:
 ## R8 — Practices has a response budget, and it never costs the baseline or a security endpoint
 
 A practices finding is cheap to produce and the census shows hundreds per project (PRAC-001
-alone: 134 in corpus A, 148 in corpus B). Unbounded, they break two things (finding 4).
+alone, counted by the real rule after slice T3: 131 in corpus A, 141 in corpus B — see
+[The Go rule set](#the-go-rule-set)). Unbounded, they break two things (finding 4).
 
 1. **Standalone tool.** The response has a byte budget of its own, declared in the response
    like scan-all's. Findings are rendered in a stable order — severity (high first), then rule
@@ -455,7 +456,7 @@ resolved to the import. Rules that resolve imports declare these three limits.
 - **Flags.** A `defer` whose nearest enclosing loop (`for`, `range`) comes before the nearest
   enclosing function literal.
 - **Severity.** `low` (unchanged).
-- **Census.** 0 / 0 in A, 1 / 0 in B.
+- **Census.** 0 / 0 in A, 1 / 0 in B (the real rule agrees with the replica).
 - **Does NOT see.** A loop built with `goto` and a label (not a `ForStmt`/`RangeStmt`); a
   function called from a loop body that defers (correct per iteration, so not flagged).
 - **Negative fixtures.** `defer` inside an immediately invoked `func() { … }()` in a loop
@@ -483,10 +484,11 @@ resolved to the import. Rules that resolve imports declare these three limits.
   message states ("interface{}/any discards type information").
 - **Flags.** `interface{}` (an `InterfaceType` with no methods) and the predeclared `any` in a
   type position, except generic constraints and variadic element types.
-- **Census.** 10 / 92 in A, 17 / 57 in B. These are form counts that include constraint and
-  variadic positions the rule skips (variadic alone: 0 / 2 in A, 11 / 0 in B), so the rule
-  fires fewer times; map key or value positions such as `map[string]any`, which the rule does
-  flag, were 1 / 70 in A and 0 / 43 in B.
+- **Census.** The real rule (T3): 7 / 116 in A, 5 / 56 in B. The replica's form counts were
+  10 / 92 and 17 / 57; they included constraint and variadic positions the rule skips
+  (variadic alone: 0 / 2 in A, 11 / 0 in B) and are not the rule's output — in A's test files
+  the real rule fires more often than the replica counted. Map key or value positions such as
+  `map[string]any`, which the rule does flag, were 1 / 70 in A and 0 / 43 in B (replica).
 - **Does NOT see.** `any` in a generic instantiation (`F[any]`), a conversion (`any(x)`), a
   type-switch case (`case any:`), and uses of a named alias (`type Any = interface{}` fires
   once at its declaration, never at its uses). A redeclaration of `any` in another file of
