@@ -100,7 +100,7 @@ func assertNotMeasured(t *testing.T, top map[string]json.RawMessage, wantNote st
 // goPracticeRules is the Go rule set the owner decided (docs/specs/
 // practices-dimension.md, "The Go rule set"), written out so a rule that
 // silently joins or leaves the declaration fails here.
-var goPracticeRules = []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005", "PRAC-006"}
+var goPracticeRules = []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005", "PRAC-006", "PRAC-007", "PRAC-008"}
 
 // assertGoCoverage is TC12 for one answer: the declared ids, PRAC-004 excluded
 // with its reason, the limits, and the path-classification source.

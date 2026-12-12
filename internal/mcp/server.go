@@ -162,7 +162,10 @@ func NewServer() *mcpsdk.Server {
 	addTool(s, string(ToolCheckPractices),
 		"Check a project against codefit's deterministic best-practice rules. Today only Go has practice rules: "+
 			"PRAC-001 (a call's trailing return value discarded with `_`), PRAC-002 (`defer` inside a loop), PRAC-003 (the empty "+
-			"interface), PRAC-005 (`panic` outside package main), PRAC-006 (`os.Exit` or `log.Fatal*` outside func main); "+
+			"interface), PRAC-005 (`panic` outside package main), PRAC-006 (`os.Exit` or `log.Fatal*` outside func main), "+
+			"PRAC-007 (`http.Get`/`Head`/`Post`/`PostForm`, or those methods on `http.DefaultClient`: a request through "+
+			"the default client, whose Timeout is zero, with no context), PRAC-008 (the package-level "+
+			"`http.ListenAndServe`/`ListenAndServeTLS`: a server with no timeouts); "+
 			"`coverage` names them, the excluded PRAC-004 with its reason, "+
 			"each rule's limits, and which source classified test paths. Input: {root, language, changed_files?}. "+
 			"`measured: false` — with `note` saying which, a null `score` and null `counts` — is NEVER a clean result: the "+

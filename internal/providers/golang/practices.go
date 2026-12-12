@@ -70,6 +70,21 @@ const limitPRAC006 = "PRAC-006 (go) fires on a call to `os.Exit`, `log.Fatal`, `
 	"(needs types), third-party loggers' fatal calls, `syscall.Exit`, or `os.Exit` taken as a value. " +
 	limitImportResolution
 
+const limitPRAC007 = "PRAC-007 (go) fires on the package functions `http.Get`, `http.Head`, `http.Post` and " +
+	"`http.PostForm`, and on the same four methods called on `http.DefaultClient`. By decision (owner, " +
+	"2026-12-12) it does not flag `http.DefaultClient.Do`: the request passed to it may carry a context " +
+	"deadline the rule cannot see. It does not see custom clients, including `&http.Client{}` with no " +
+	"`Timeout` (needs dataflow); it cannot see a program that sets `http.DefaultClient.Timeout` or replaces " +
+	"`http.DefaultClient` elsewhere, which is why the message is conditioned on it; it does not see " +
+	"transport-level timeouts, third-party HTTP clients, or these functions taken as a value. " +
+	limitImportResolution
+
+const limitPRAC008 = "PRAC-008 (go) fires on the package functions `http.ListenAndServe` and " +
+	"`http.ListenAndServeTLS`. It does not see an `http.Server` literal whose timeout fields are set later, or " +
+	"never (needs dataflow), third-party routers that start their own server, or these functions taken as a " +
+	"value. The package-level `http.Serve` and `http.ServeTLS`, which also build a Server with no timeouts, " +
+	"are not flagged: they are not in the decided list and are recorded as candidates. " + limitImportResolution
+
 // practiceChecks runs every Go best-practice detector over a parsed file.
 func practiceChecks(p *parsed) []findings.Finding {
 	var out []findings.Finding
@@ -113,6 +128,8 @@ func practiceChecks(p *parsed) []findings.Finding {
 					"Return a wrapped error and let the caller decide."))
 			}
 			checkProcessExit(p, node, enclosingFuncDecl(ancestors), !isLibrary, add)
+			checkDefaultClientRequest(p, node, add)
+			checkListenAndServe(p, node, add)
 		}
 		ancestors = append(ancestors, n)
 		return true
@@ -439,6 +456,72 @@ func (p *parsed) isTestMain(fn *ast.FuncDecl) bool {
 	}
 	sel, ok := star.X.(*ast.SelectorExpr)
 	return ok && sel.Sel.Name == "M" && p.selectorPackagePath(sel) == "testing"
+}
+
+// PRAC-007 -------------------------------------------------------------------
+
+// severityPRAC007 is PRAC-007's natural severity — the spec's proposal, pending
+// the owner's decision. It is named here once and nowhere else in the code.
+const severityPRAC007 = findings.SeverityMedium
+
+// defaultClientRequests are the net/http calls that send a request through
+// http.DefaultClient with no context: the package functions Get, Head, Post and
+// PostForm, each documented as "a wrapper around DefaultClient", and the same
+// four methods on http.DefaultClient, which build the request with NewRequest
+// (go doc -src, Go 1.26.12). Do is NOT here (decision (d), owner 2026-12-12): the
+// request passed to it may carry a context deadline the rule cannot see.
+var defaultClientRequests = map[string]bool{"Get": true, "Head": true, "Post": true, "PostForm": true}
+
+// checkDefaultClientRequest flags a request sent through http.DefaultClient by a
+// call that cannot carry a per-request deadline. What the rule established is
+// stated and nothing more: DefaultClient is `&Client{}`, whose Timeout is zero
+// unless the program sets it or replaces the client in code the rule cannot see,
+// and net/http documents a zero Timeout as no timeout — the default transport
+// still bounds dialing and the TLS handshake.
+func checkDefaultClientRequest(p *parsed, call *ast.CallExpr, add func(findings.Finding)) {
+	var callee string
+	if path, name, ok := p.calledPackageFunc(call); ok && path == "net/http" && defaultClientRequests[name] {
+		callee = "http." + name
+	} else if sel, isSel := ast.Unparen(call.Fun).(*ast.SelectorExpr); isSel && defaultClientRequests[sel.Sel.Name] {
+		recv, isRecv := ast.Unparen(sel.X).(*ast.SelectorExpr)
+		if !isRecv || recv.Sel.Name != "DefaultClient" || p.selectorPackagePath(recv) != "net/http" {
+			return
+		}
+		callee = "http.DefaultClient." + sel.Sel.Name
+	} else {
+		return
+	}
+	add(pracFinding(p, "PRAC-007", severityPRAC007, call.Pos(),
+		"HTTP request through http.DefaultClient",
+		callee+" sends its request through http.DefaultClient, whose Timeout is zero unless the program sets it "+
+			"or replaces the client: net/http documents a zero Timeout as no timeout, and the default transport "+
+			"bounds only dialing and the TLS handshake. The call takes no context, so it cannot carry a "+
+			"per-request deadline.",
+		"Use an http.Client with Timeout set, or build the request with http.NewRequestWithContext and a deadline."))
+}
+
+// PRAC-008 -------------------------------------------------------------------
+
+// severityPRAC008 is PRAC-008's natural severity — the spec's proposal, pending
+// the owner's decision. It is named here once and nowhere else in the code.
+const severityPRAC008 = findings.SeverityMedium
+
+// checkListenAndServe flags the package-level http.ListenAndServe and
+// http.ListenAndServeTLS. Both build `&Server{Addr: addr, Handler: handler}`
+// (go doc -src, Go 1.26.12), so every timeout field is zero, and the Server
+// documentation defines a zero ReadTimeout and WriteTimeout as no timeout, with
+// ReadHeaderTimeout and IdleTimeout falling back to ReadTimeout.
+func checkListenAndServe(p *parsed, call *ast.CallExpr, add func(findings.Finding)) {
+	path, name, ok := p.calledPackageFunc(call)
+	if !ok || path != "net/http" || (name != "ListenAndServe" && name != "ListenAndServeTLS") {
+		return
+	}
+	add(pracFinding(p, "PRAC-008", severityPRAC008, call.Pos(),
+		"Server started with no timeouts",
+		"http."+name+" creates its http.Server with only Addr and Handler set, so ReadTimeout, "+
+			"ReadHeaderTimeout, WriteTimeout and IdleTimeout are all zero, which net/http documents as no timeout.",
+		"Create an http.Server with ReadHeaderTimeout (and the other timeouts your handlers allow) and call its "+
+			"ListenAndServe method."))
 }
 
 // PRAC-002 -------------------------------------------------------------------

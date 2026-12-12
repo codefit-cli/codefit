@@ -60,7 +60,7 @@ func (*Provider) Capability() providers.Capability {
 			},
 		},
 		Practices: providers.RuleSet{
-			Declared:   []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005", "PRAC-006"},
+			Declared:   []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005", "PRAC-006", "PRAC-007", "PRAC-008"},
 			Enumerable: false,
 			Excluded: []providers.ExcludedRule{
 				{
@@ -80,6 +80,8 @@ func (*Provider) Capability() providers.Capability {
 				{ID: "PRAC-003", Limit: limitPRAC003},
 				{ID: "PRAC-005", Limit: limitPRAC005},
 				{ID: "PRAC-006", Limit: limitPRAC006},
+				{ID: "PRAC-007", Limit: limitPRAC007},
+				{ID: "PRAC-008", Limit: limitPRAC008},
 			},
 		},
 		Surface:          []surface.Category{surface.CategoryAuthz},

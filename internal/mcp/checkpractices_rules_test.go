@@ -112,3 +112,39 @@ func TestCheckPractices_DescriptionNamesEveryDeclaredGoRule(t *testing.T) {
 		}
 	}
 }
+
+// PRAC-007 and PRAC-008 through the tool: a client request through
+// http.DefaultClient and a package-level ListenAndServe in func main are
+// reported; the configured server and http.DefaultClient.Do (decision (d)) are
+// not; log.Fatal in func main is not PRAC-006.
+func TestCheckPractices_HTTPRules(t *testing.T) {
+	ctx, session := connect(t)
+	root := writeProj(t, map[string]string{
+		"cmd/srv/main.go": "package main\n\nimport (\n\t\"log\"\n\t\"net/http\"\n)\n\n" +
+			"func main() {\n\tlog.Fatal(http.ListenAndServe(\":8080\", nil))\n}\n",
+		"client/client.go": "package client\n\nimport \"net/http\"\n\n" +
+			"func Fetch(u string) (*http.Response, error) {\n\treturn http.Get(u)\n}\n\n" +
+			"func Send(r *http.Request) (*http.Response, error) {\n\treturn http.DefaultClient.Do(r)\n}\n",
+		"server/server.go": "package server\n\nimport (\n\t\"net/http\"\n\t\"time\"\n)\n\n" +
+			"func Start() error {\n\tsrv := &http.Server{Addr: \":8080\", ReadHeaderTimeout: time.Second}\n" +
+			"\treturn srv.ListenAndServe()\n}\n",
+	})
+	resp := checkPractices(t, ctx, session, map[string]any{"root": root, "language": "go"})
+
+	if got := findingsOf(resp, "PRAC-007"); len(got) != 1 || got[0].File != "client/client.go" || got[0].Line != 6 ||
+		!strings.Contains(got[0].Description, "http.Get") {
+		t.Errorf("want one PRAC-007 at client/client.go:6 naming http.Get (not the Do call), got %+v", got)
+	}
+	if got := findingsOf(resp, "PRAC-008"); len(got) != 1 || got[0].File != "cmd/srv/main.go" || got[0].Line != 9 ||
+		!strings.Contains(got[0].Description, "http.ListenAndServe") {
+		t.Errorf("want one PRAC-008 at cmd/srv/main.go:9, got %+v", got)
+	}
+	if got := findingsOf(resp, "PRAC-006"); len(got) != 0 {
+		t.Errorf("log.Fatal in func main is not PRAC-006, got %+v", got)
+	}
+	if resp.Counts == nil || resp.Counts.Total != 2 || resp.Counts.ByRule["PRAC-007"] != 1 || resp.Counts.ByRule["PRAC-008"] != 1 {
+		t.Errorf("counts = %+v, want one PRAC-007 and one PRAC-008 and nothing else", resp.Counts)
+	}
+	assertGoCoverage(t, resp.Coverage, "provider defaults")
+	assertGoLimitsServed(t, resp.Coverage)
+}

@@ -17,6 +17,8 @@ func TestPracticeNewRuleSeverities(t *testing.T) {
 		want    findings.Severity
 	}{
 		{"PRAC-006", "package lib\nimport \"os\"\nfunc F() { os.Exit(1) }\n", findings.SeverityLow},
+		{"PRAC-007", "package lib\nimport \"net/http\"\nfunc F(u string) { _, _ = http.Get(u) }\n", findings.SeverityMedium},
+		{"PRAC-008", "package lib\nimport \"net/http\"\nfunc F() { _ = http.ListenAndServe(\":80\", nil) }\n", findings.SeverityMedium},
 	} {
 		if got := firstWithID(t, analyzePractices(t, "x.go", c.src), c.id).Severity; got != c.want {
 			t.Errorf("%s severity = %s, want %s (the spec's proposal)", c.id, got, c.want)

@@ -347,6 +347,10 @@ func TestCapability_EveryPracticesRuleDeclaresItsLimits(t *testing.T) {
 		"PRAC-003": {"`F[any]`", "`any(x)`", "`case any:`", "another file"},
 		"PRAC-006": {"`func TestMain(m *testing.M)`", "not by the file name", "call sites", "`*log.Logger`",
 			"third-party", "`syscall.Exit`", "taken as a value", "dot import"},
+		"PRAC-007": {"`http.DefaultClient.Do`", "custom clients", "replaces", "third-party", "taken as a value",
+			"dot import"},
+		"PRAC-008": {"`http.Server` literal", "third-party routers", "`http.Serve`", "`http.ServeTLS`",
+			"taken as a value", "dot import"},
 		"PRAC-005": {"`func init()`", "`MustParse`", "`mustLoad`", "`Mustard`", "bare `must`",
 			"recovered in the same", "package-level variable initializer", "`panic := …`", "another file"},
 	}
