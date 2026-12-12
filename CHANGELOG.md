@@ -34,11 +34,30 @@ CR line endings the way the database does, or marks the tables it cannot prove. 
 also fixes a crash: **a SQL migration with an inline foreign key that has no column
 list (`pid INT REFERENCES p`) ended `codefit mcp serve`** in `v0.2.10`,
 `v0.3.0-alpha.1` and `v0.3.0-alpha.2`; it is read as a foreign key here, and a panic
-inside a tool's handler is now answered as a tool error. **Two things move on upgrade:** `.codefit.yaml` is strict,
+inside a tool's handler is now answered as a tool error. It is also the first tag
+built with Go `1.26.12`, which closes three standard-library vulnerabilities in
+`net/http` (see *Security*). **Two things move on upgrade:** `.codefit.yaml` is strict,
 so a config with an undeclared key or an `ignore` section that loaded before is now
 rejected (see *Changed*), and database findings change wherever the reconstructed
 schema changes (see *Fixed*). Open defects are listed under *Known issues* at the end
 of this section.
+
+### Security
+- **Built with Go `1.26.12`: minimum Go raised `go 1.26.11` → `go 1.26.12`, closing
+  three standard-library vulnerabilities in `net/http`** — `GO-2026-7049`,
+  `GO-2026-7051` and `GO-2026-7052`, found in `go1.26.11` and fixed in `go1.26.12`.
+  codefit reaches that code only through its OSV.dev client (`http.Client.Do` in
+  `internal/core/cve/osv.go`), the only production package that imports `net/http`;
+  `govulncheck` also lists, for `GO-2026-7052`, a path from the cache's
+  `io.WriteString`, an `io.Writer` call that it cannot resolve statically. The `go`
+  line and all four workflow pins (ci test, ci lint, release, security) now name
+  `1.26.12`, and the CI lock's own test cases follow. `v0.2.10` and every earlier tag
+  were built with `go1.26.11` or older and carry these three. What a local Go does
+  with the new line is the same as with the old one, one patch later: older than
+  `1.26.12` with the default `GOTOOLCHAIN=auto`, it downloads and builds with
+  `go1.26.12`; with `GOTOOLCHAIN=local`, the build is refused (`go.mod requires go >=
+  1.26.12 (running go 1.26.11; GOTOOLCHAIN=local)`); newer, it builds with itself, and
+  which 1.27 release closes these three was not checked.
 
 ### Changed
 - **⚠️ `.codefit.yaml` is strict: a config that loaded before may now be rejected.** A key
@@ -364,10 +383,13 @@ Open defects not fixed in this tag. Each one says what a user observes and where
 is described in full.
 
 - **GitHub's "latest" release and `go install …@latest` resolve to `v0.2.10`,
-  which carries the server crash fixed in this tag.** Both skip pre-releases. In
+  which carries the server crash and the three Go vulnerabilities fixed in this
+  tag.** Both skip pre-releases. In
   `v0.2.10`, as in `v0.3.0-alpha.1` and `v0.3.0-alpha.2`, a SQL migration with an
   inline foreign key that has no column list (`pid INT REFERENCES p`) ends `codefit
-  mcp serve`, and no tool call is answered after it (see *Fixed*). Take this tag
+  mcp serve`, and no tool call is answered after it (see *Fixed*). `v0.2.10` is also
+  built with Go `1.26.11`, so it carries the three `net/http` vulnerabilities this
+  tag closes (see *Security*). Take this tag
   from the [Releases](https://github.com/codefit-cli/codefit/releases) list; see
   [getting started](docs/guide/getting-started.md).
 - **Unchanged since `v0.3.0-alpha.2`:** Go `SEC-001` silent on a credential written
