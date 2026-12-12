@@ -313,3 +313,59 @@ func declaredForms(t *testing.T, limit string) map[string]bool {
 	}
 	return set
 }
+
+// TestCapability_EveryPracticesRuleDeclaresItsLimits keeps each practices
+// rule's forms-not-seen list (docs/specs/practices-dimension.md, "The Go rule
+// set") a DECLARED limit served by codefit-coverage and codefit-check-practices,
+// not a fact only the spec knows. Each rule carries exactly one limit, grounded
+// in Declared, and the limit names the forms the rule's negative fixtures pin.
+func TestCapability_EveryPracticesRuleDeclaresItsLimits(t *testing.T) {
+	pr := golang.New().Capability().Practices
+	if ok, orphan := pr.ValidLimits(); !ok {
+		t.Fatalf("practices limits reference undeclared rule ids %v", orphan)
+	}
+	limitOf := map[string]string{}
+	for _, id := range pr.Declared {
+		n := 0
+		for _, l := range pr.Limits {
+			if l.ID == id {
+				n++
+				limitOf[id] = l.Limit
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s carries %d declared limits, want exactly 1", id, n)
+		}
+	}
+
+	// The phrases each limit must carry: the forms its tests pin as not seen
+	// or as known noise.
+	required := map[string][]string{
+		"PRAC-001": {"`_ = f()`", "bare call statement", "`var v, _ = f()`", "`v, _ := m[k]`", "dot-imported",
+			"method"},
+		"PRAC-002": {"`goto`", "function called from a loop body"},
+		"PRAC-003": {"`F[any]`", "`any(x)`", "`case any:`", "another file"},
+		"PRAC-005": {"`func init()`", "`MustParse`", "`mustLoad`", "`Mustard`", "bare `must`",
+			"recovered in the same", "package-level variable initializer", "`panic := …`", "another file"},
+	}
+	for id, phrases := range required {
+		for _, ph := range phrases {
+			if !strings.Contains(limitOf[id], ph) {
+				t.Errorf("%s's declared limit does not name %q: %q", id, ph, limitOf[id])
+			}
+		}
+	}
+
+	// PRAC-001's limit names every standard-library function the rule is
+	// silent on — the same list the rule's own test drives.
+	funcName := regexp.MustCompile(`%s\.(\w+)\(`)
+	for _, c := range boolResultCalls {
+		m := funcName.FindStringSubmatch(c.call)
+		if m == nil {
+			t.Fatalf("cannot read the function name in %q", c.call)
+		}
+		if q := c.path + "." + m[1]; !strings.Contains(limitOf["PRAC-001"], q) {
+			t.Errorf("PRAC-001's declared limit does not name %s", q)
+		}
+	}
+}

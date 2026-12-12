@@ -3,6 +3,9 @@ package golang
 import (
 	"go/ast"
 	"go/token"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/codefit-cli/codefit/internal/core/findings"
 )
@@ -18,6 +21,47 @@ import (
 // PathCriticality, which the sensor applies on the way out, exactly as the
 // security sensor does.
 
+// The declared limits of the practices rules: the forms each rule does NOT see
+// and the known noise it does fire on (docs/specs/practices-dimension.md, "The
+// Go rule set"). They live beside the code that causes them and are cited BY
+// REFERENCE from Capability, so the coverage answer cannot drift from the
+// behaviour; each form named here is a negative fixture in the rule's tests.
+
+// limitImportResolution is shared by every rule that resolves a selector
+// through the file's imports (PRAC-001's table, PRAC-006, PRAC-007, PRAC-008).
+const limitImportResolution = "Imports are resolved from the file's own import list: an aliased import " +
+	"resolves; a dot import and a blank import do not, and a local variable that shadows a package name is " +
+	"not detected, so a selector on it is read as the package."
+
+const limitPRAC001 = "PRAC-001 (go) fires on `v, _ := f()` and `v, _ = f()`: two or more names on the left, " +
+	"one call on the right, `_` last. It does not see `_ = f()` (one name on the left), a bare call statement " +
+	"`f()`, or a package-level `var v, _ = f()`, and it does not flag comma-ok forms on a non-call " +
+	"(`v, _ := m[k]`, `v, _ := x.(T)`, `v, _ := <-ch`). Without go/types it cannot tell what the dropped value " +
+	"is: it stays silent only for 13 standard-library functions whose last result is a bool (strings.Cut, " +
+	"strings.CutPrefix, strings.CutSuffix, bytes.Cut, bytes.CutPrefix, bytes.CutSuffix, os.LookupEnv, " +
+	"slices.BinarySearch, slices.BinarySearchFunc, sort.Find, runtime.Caller, runtime/debug.ReadBuildInfo, " +
+	"net/netip.AddrFromSlice) and keeps firing on a method or any other function whose last result is a bool " +
+	"or another non-error value. A dot-imported table function is not resolved and fires. " + limitImportResolution
+
+const limitPRAC002 = "PRAC-002 (go) fires on a `defer` whose nearest enclosing `for` or `range` loop comes " +
+	"before the nearest function literal. It does not see a loop built with `goto` and a label, and it does " +
+	"not flag a function called from a loop body that defers (that defer runs once per call)."
+
+const limitPRAC003 = "PRAC-003 (go) fires on `interface{}` and on the predeclared `any` in a type position, " +
+	"except a generic constraint and a variadic element type. It does not see `any` in a generic " +
+	"instantiation (`F[any]`), a conversion (`any(x)`) or a type-switch case (`case any:`), and it reports a " +
+	"named alias such as `type Any = interface{}` once, at its declaration, never at its uses. A file that " +
+	"declares its own top-level `any` gets no hit on that spelling; a declaration in another file of the " +
+	"package is not seen."
+
+const limitPRAC005 = "PRAC-005 (go) fires on a call to `panic` in a file whose package is not `main`. It is " +
+	"silent inside `func init()` and inside a function or method named `Must`, or `Must`/`must` followed by an " +
+	"upper-case letter (`MustParse`, `mustLoad`), including a function literal written there even when it " +
+	"runs later; `Mustard` and a bare `must` are not exempt. It still fires on a panic recovered in the same " +
+	"package and on one in a package-level variable initializer. A file that declares its own top-level " +
+	"`panic` (function, type, variable or constant) gets no hit; a declaration in another file of the " +
+	"package, or a local `panic := …` inside a function, is not seen, so that call still reads as the builtin."
+
 // practiceChecks runs every Go best-practice detector over a parsed file.
 func practiceChecks(p *parsed) []findings.Finding {
 	var out []findings.Finding
@@ -27,7 +71,8 @@ func practiceChecks(p *parsed) []findings.Finding {
 	// AST can make between the two, and the one PRAC-005's message rests on.
 	isLibrary := p.file.Name == nil || p.file.Name.Name != "main"
 	idiomatic := idiomaticEmptyInterfaces(p.file)
-	anyIsPredeclared := !fileRedeclaresAny(p.file)
+	anyIsPredeclared := !fileDeclaresTopLevel(p.file, "any")
+	panicIsBuiltin := !fileDeclaresTopLevel(p.file, "panic")
 
 	var ancestors []ast.Node
 	ast.Inspect(p.file, func(n ast.Node) bool {
@@ -52,7 +97,8 @@ func practiceChecks(p *parsed) []findings.Finding {
 				add(emptyInterfaceFinding(p, node.Pos()))
 			}
 		case *ast.CallExpr:
-			if isLibrary && isBuiltinPanic(node) {
+			if isLibrary && panicIsBuiltin && isBuiltinPanic(node) &&
+				!panicIsAcceptedIn(enclosingFuncDecl(ancestors)) {
 				add(pracFinding(p, "PRAC-005", findings.SeverityMedium, node.Pos(),
 					"panic in library code",
 					"panic aborts the program; library code should return errors instead.",
@@ -90,17 +136,63 @@ func checkDiscardedReturnValue(p *parsed, a *ast.AssignStmt, add func(findings.F
 	if len(a.Lhs) < 2 || len(a.Rhs) != 1 {
 		return
 	}
-	if _, ok := a.Rhs[0].(*ast.CallExpr); !ok {
+	call, ok := a.Rhs[0].(*ast.CallExpr)
+	if !ok {
 		return
 	}
 	last, ok := a.Lhs[len(a.Lhs)-1].(*ast.Ident)
 	if !ok || last.Name != "_" {
 		return
 	}
+	if path, name, ok := p.calledPackageFunc(call); ok && boolResultFuncs[path][name] {
+		return
+	}
 	add(pracFinding(p, "PRAC-001", findings.SeverityLow, a.Pos(),
 		"Discarded return value",
 		"A call's last return value is discarded with the blank identifier.",
 		"Confirm the discarded value is safe to drop — in Go the trailing return is commonly an error."))
+}
+
+// boolResultFuncs are the standard-library package functions whose LAST result
+// is a bool, keyed by import path. Each signature was confirmed with `go doc` on
+// Go 1.26.12 (docs/specs/practices-dimension.md, PRAC-001). Discarding that bool
+// with `_` is the documented way to ignore "found"/"ok", so PRAC-001 does not
+// fire on these calls. Methods and functions of other packages are not here:
+// without go/types their results are unknown.
+var boolResultFuncs = map[string]map[string]bool{
+	"strings":       {"Cut": true, "CutPrefix": true, "CutSuffix": true},
+	"bytes":         {"Cut": true, "CutPrefix": true, "CutSuffix": true},
+	"os":            {"LookupEnv": true},
+	"slices":        {"BinarySearch": true, "BinarySearchFunc": true},
+	"sort":          {"Find": true},
+	"runtime":       {"Caller": true},
+	"runtime/debug": {"ReadBuildInfo": true},
+	"net/netip":     {"AddrFromSlice": true},
+}
+
+// calledPackageFunc resolves a call's function to (import path, name) through
+// the file's imports: `strings.Cut(…)`, `str.Cut(…)` under an aliased import,
+// and an explicit instantiation `slices.BinarySearch[[]int](…)`. A dot or blank
+// import, a local function and a method do not resolve. A local variable that
+// shadows the package name is not detected (the provider parses without
+// scopes), so the selector is resolved to the import — a declared limit.
+func (p *parsed) calledPackageFunc(call *ast.CallExpr) (path, name string, ok bool) {
+	fun := ast.Unparen(call.Fun)
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ast.Unparen(f.X)
+	case *ast.IndexListExpr:
+		fun = ast.Unparen(f.X)
+	}
+	sel, isSel := fun.(*ast.SelectorExpr)
+	if !isSel {
+		return "", "", false
+	}
+	path = p.selectorPackagePath(sel)
+	if path == "" {
+		return "", "", false
+	}
+	return path, sel.Sel.Name, true
 }
 
 // PRAC-003 -------------------------------------------------------------------
@@ -181,21 +273,23 @@ func isTypePosition(parent ast.Node, ident *ast.Ident) bool {
 	}
 }
 
-// fileRedeclaresAny reports whether the file declares its own top-level `any`,
-// which would make the identifier name something other than the empty
-// interface. Known limit: the check is file-scoped, so a redeclaration in
-// another file of the same package is not seen; the `interface{}` spelling,
-// which cannot be redeclared, is unaffected either way.
-func fileRedeclaresAny(f *ast.File) bool {
+// fileDeclaresTopLevel reports whether the file declares its own top-level name
+// — a function, type, variable or constant — which would make the identifier
+// name something other than the predeclared one (`any` for PRAC-003, the
+// builtin `panic` for PRAC-005). Known limit: the check is file-scoped, so a
+// redeclaration in another file of the same package is not seen, and neither is
+// a local declaration inside a function; the `interface{}` spelling, which
+// cannot be redeclared, is unaffected either way.
+func fileDeclaresTopLevel(f *ast.File, name string) bool {
 	for _, d := range f.Decls {
 		switch decl := d.(type) {
 		case *ast.FuncDecl:
-			if decl.Recv == nil && decl.Name != nil && decl.Name.Name == "any" {
+			if decl.Recv == nil && decl.Name != nil && decl.Name.Name == name {
 				return true
 			}
 		case *ast.GenDecl:
 			for _, s := range decl.Specs {
-				if genSpecDeclaresAny(s) {
+				if genSpecDeclares(s, name) {
 					return true
 				}
 			}
@@ -204,13 +298,13 @@ func fileRedeclaresAny(f *ast.File) bool {
 	return false
 }
 
-func genSpecDeclaresAny(s ast.Spec) bool {
+func genSpecDeclares(s ast.Spec, name string) bool {
 	switch spec := s.(type) {
 	case *ast.TypeSpec:
-		return spec.Name != nil && spec.Name.Name == "any"
+		return spec.Name != nil && spec.Name.Name == name
 	case *ast.ValueSpec:
 		for _, n := range spec.Names {
-			if n.Name == "any" {
+			if n.Name == name {
 				return true
 			}
 		}
@@ -230,6 +324,51 @@ func parentOf(ancestors []ast.Node) ast.Node {
 func isBuiltinPanic(call *ast.CallExpr) bool {
 	ident, ok := call.Fun.(*ast.Ident)
 	return ok && ident.Name == "panic"
+}
+
+// panicIsAcceptedIn reports whether a panic inside fn is one the sources accept
+// in library code: in the package initializer `func init()` (Effective Go,
+// "Panic": a library that "truly cannot set itself up"), and in a setup helper
+// named by the `MustXYZ` / `mustXYZ` convention (Google Go Style Guide,
+// Decisions, "Must functions"). A function literal is judged by the declaration
+// it is written in. A nil fn — a panic outside any function declaration, such as
+// a package-level variable initializer — is not accepted.
+func panicIsAcceptedIn(fn *ast.FuncDecl) bool {
+	if fn == nil || fn.Name == nil {
+		return false
+	}
+	name := fn.Name.Name
+	if fn.Recv == nil && name == "init" {
+		return true
+	}
+	return isMustName(name)
+}
+
+// isMustName reports whether name is `Must`, or `Must`/`must` followed by an
+// upper-case letter (`MustParse`, `mustLoad`) — never `Mustard`, and never a
+// bare `must`.
+func isMustName(name string) bool {
+	if name == "Must" {
+		return true
+	}
+	for _, prefix := range []string{"Must", "must"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok && rest != "" {
+			r, _ := utf8.DecodeRuneInString(rest)
+			return unicode.IsUpper(r)
+		}
+	}
+	return false
+}
+
+// enclosingFuncDecl returns the nearest function declaration among ancestors,
+// or nil when the node sits outside any.
+func enclosingFuncDecl(ancestors []ast.Node) *ast.FuncDecl {
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		if fd, ok := ancestors[i].(*ast.FuncDecl); ok {
+			return fd
+		}
+	}
+	return nil
 }
 
 // PRAC-002 -------------------------------------------------------------------

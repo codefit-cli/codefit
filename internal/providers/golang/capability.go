@@ -73,6 +73,13 @@ func (*Provider) Capability() providers.Capability {
 						"channel to route an uncertain signal into",
 				},
 			},
+			// Each rule's forms not seen, cited by reference from practices.go.
+			Limits: []providers.RuleLimit{
+				{ID: "PRAC-001", Limit: limitPRAC001},
+				{ID: "PRAC-002", Limit: limitPRAC002},
+				{ID: "PRAC-003", Limit: limitPRAC003},
+				{ID: "PRAC-005", Limit: limitPRAC005},
+			},
 		},
 		Surface:          []surface.Category{surface.CategoryAuthz},
 		CoverageManifest: false,
