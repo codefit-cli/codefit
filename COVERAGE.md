@@ -2644,15 +2644,68 @@ the authorization surface of HTTP handlers. A full prose manifest like the one
 above lands when the Go provider emits one.
 
 **The Go best-practice rules run in one tool only: `codefit-check-practices`.**
-It runs the provider's four practices rules, as they behave on `main`: `PRAC-001`
-(a call's trailing return value discarded with `_`), `PRAC-002` (`defer` inside a
-loop), `PRAC-003` (the empty interface) and `PRAC-005` (`panic` outside package
-`main`). **`codefit-scan-all` does NOT run them**: its score and
-`by_dimension.practices` do not include them, so a clean `scan-all` says nothing
-about them. `codefit-coverage` for Go serves each of the four as `deterministic`,
-with a claim that says it is run by `codefit-check-practices` only. `PRAC-004` is
-permanently dropped
+It runs the provider's seven practices rules
+([ADR 0104](docs/decisions/0104-the-go-practice-rule-set.md)): `PRAC-001` (a call's
+trailing return value discarded with `_`), `PRAC-002` (`defer` inside a loop),
+`PRAC-003` (the empty interface), `PRAC-005` (`panic` outside package `main`),
+`PRAC-006` (`os.Exit` or `log.Fatal*` outside `func main`), `PRAC-007` (a request
+through `http.DefaultClient` that takes no context) and `PRAC-008` (the
+package-level `http.ListenAndServe` / `ListenAndServeTLS`, a server with no
+timeouts). The severities of `PRAC-006` (`low`), `PRAC-007` and `PRAC-008`
+(`medium`) are a proposal pending the owner. **`codefit-scan-all` does NOT run
+them**: its score and `by_dimension.practices` do not include them, so a clean
+`scan-all` says nothing about them. `codefit-coverage` for Go serves each of the
+seven as `deterministic`, with a claim that says it is run by
+`codefit-check-practices` only and that it carries a declared limit, and the
+detail states the limit. `PRAC-004` is permanently dropped
 ([ADR 0056](docs/decisions/0056-a-practices-rule-affirms-only-what-it-checked-and-prac-004-is-dropped.md)).
+
+What each rule does not see, declared (the source is each rule's limit in
+`internal/providers/golang/practices.go`, served in the tool's `coverage.limits`):
+
+- **Imports** (`PRAC-001`'s table, `PRAC-006`, `PRAC-007`, `PRAC-008`): an aliased
+  import resolves; a dot import and a blank import do not, and a local variable
+  that shadows a package name is not detected, so a selector on it is read as the
+  package.
+- **`PRAC-001`** fires on `v, _ := f()` and `v, _ = f()`. It does not see
+  `_ = f()`, a bare call statement, or a package-level `var v, _ = f()`, and it does
+  not flag comma-ok forms on a non-call (`m[k]`, `x.(T)`, `<-ch`). Without types it
+  cannot tell what the dropped value is: it is silent only for 13 standard-library
+  functions whose last result is a bool (`strings` and `bytes` `Cut`, `CutPrefix`,
+  `CutSuffix`; `os.LookupEnv`; `slices.BinarySearch`, `BinarySearchFunc`;
+  `sort.Find`; `runtime.Caller`; `runtime/debug.ReadBuildInfo`;
+  `net/netip.AddrFromSlice`) and keeps firing on a method or any other function
+  whose last result is a bool. A dot-imported table function fires.
+- **`PRAC-002`** does not see a loop built with `goto`, and does not flag a
+  function called from a loop body that defers.
+- **`PRAC-003`** skips generic constraints and variadic element types. It does not
+  see `any` in an instantiation (`F[any]`), a conversion or a type-switch case, and
+  reports an alias such as `type Any = interface{}` once, at its declaration. A
+  redeclaration of `any` in another file of the package is not seen.
+- **`PRAC-005`** is silent inside `func init()` and in a function or method named
+  `Must`, or `Must`/`must` followed by an upper-case letter (`MustParse`,
+  `mustLoad`) — a function literal written there included; `Mustard` and a bare
+  `must` still fire. It still fires on a panic recovered in the same package and on
+  one in a package-level variable initializer. A file that declares its own
+  top-level `panic` gets no hit; a declaration in another file, or a local
+  `panic := …`, is not seen.
+- **`PRAC-006`** is silent in `func main` of package `main` (a function literal
+  written there included) and in `func TestMain(m *testing.M)`, recognised by its
+  signature. It flags `init`, helpers of package `main` and package-level function
+  literals. It does not see an exiting helper's call sites, the `Fatal` methods of a
+  `*log.Logger` value, third-party loggers, `syscall.Exit`, or `os.Exit` taken as a
+  value. The message states that the process ends and deferred functions do not
+  run; it does not call the call a defect (the style guides disagree).
+- **`PRAC-007`** does not flag `http.DefaultClient.Do` (owner's decision: the
+  request may carry a context deadline). It does not see custom clients, including
+  `&http.Client{}` with no `Timeout`, a program that sets or replaces
+  `http.DefaultClient` elsewhere (the message is conditioned on it), transport-level
+  timeouts or third-party clients. The message says the default transport still
+  bounds dialing and the TLS handshake.
+- **`PRAC-008`** does not see an `http.Server` literal whose timeouts are set later
+  or never, third-party routers that start their own server, or the package-level
+  `http.Serve` / `http.ServeTLS` (not in the decided list).
+
 What the tool does not do, declared:
 
 - It does not check files under `testdata` directories or files carrying the

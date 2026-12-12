@@ -363,6 +363,30 @@ re-measure with the real rule before they close.
 | PRAC-006 (process exit outside `main`) | 0 / 0 | 1 / 0 |
 | PRAC-007, PRAC-008 (HTTP) | 0 / 0 | 0 / 0 |
 
+**Re-measured by the real rule (slice T3).** The table above is the replica census, kept as
+the record the rule list was decided on. The numbers below are the real Go provider run
+through the practices sensor (`testdata` and generated files skipped, R7 point 7) over a
+scratch copy of corpus A at `658e4b0` and over the same copy of corpus B, before and after the
+T3 rules — non-test / test files. **Where they differ from the replica, these are the counts
+of record.**
+
+| rule | A before T3 | A after T3 | B before T3 | B after T3 |
+|---|---|---|---|---|
+| PRAC-001 | 26 / 114 | 23 / 108 | 41 / 107 | 39 / 102 |
+| PRAC-002 | 0 / 0 | 0 / 0 | 1 / 0 | 1 / 0 |
+| PRAC-003 | 7 / 116 | 7 / 116 | 5 / 56 | 5 / 56 |
+| PRAC-005 | 1 / 8 | 1 / 8 | 3 / 11 | 3 / 11 |
+| PRAC-006 | — | 0 / 0 | — | 1 / 0 |
+| PRAC-007 | — | 0 / 0 | — | 0 / 0 |
+| PRAC-008 | — | 0 / 0 | — | 0 / 0 |
+
+The replica and the real rule differ on PRAC-001 in A (replica 24 / 110, real 26 / 114) and on
+PRAC-003 in both corpora (replica 10 / 92 and 17 / 57, real 7 / 116 and 5 / 56: the replica
+counted forms, the rule reports positions). The PRAC-001 refinement removed 3 / 6 hits in A
+and 2 / 5 in B, exactly the `strings.Cut` calls the replica found. No PRAC-005 hit in either
+corpus falls under the `init` or `Must` exemptions or the user-defined-`panic` guard. PRAC-002
+and PRAC-003 produce byte-identical findings before and after T3 on both corpora.
+
 **The honest limit of the evidence.** No study of Go-specific practice mistakes in
 LLM-written code was found, so "the LLM gets this wrong" is unsourced for every rule below.
 PRAC-007 and PRAC-008 had zero hits in both measured corpora. The set rests on Go's official
@@ -373,7 +397,8 @@ on measured frequency in generated code.
 it does NOT see with the reason, and the negative fixtures its tests must carry. Every rule
 test is proven by mutation: break the exact behaviour, watch the test fail, restore, watch it
 pass, and leave both runs where a reviewer sees them. Every list of forms not seen is
-mirrored to the provider's coverage limits and to `COVERAGE.md` when the rule ships.
+mirrored to the provider's coverage limits and to `COVERAGE.md` when the rule ships — done in
+T3 for all seven rules, PRAC-002 and PRAC-003 included, which had shipped without one.
 
 **Import resolution, shared by every rule below.** A selector `pkg.F` is resolved through the
 file's import table (`parse.go:30-43`): an aliased import (`str "strings"`) resolves; a dot
@@ -400,7 +425,8 @@ resolved to the import. Rules that resolve imports declare these three limits.
   `sort.Find`, `runtime.Caller`, `runtime/debug.ReadBuildInfo`, `net/netip.AddrFromSlice`.
   In both corpora every `strings` call in a PRAC-001 hit was `strings.Cut` (9 in A, 7 in B).
 - **Sees.** The form above, in any function, test files included (criticality re-weights
-  them, R2).
+  them, R2). A table function reached through an explicit instantiation
+  (`slices.BinarySearch[[]int](…)`) is resolved like a plain call.
 - **Does NOT see.** `_ = f()` (a single LHS; census 12 / 27 in A, 9 / 27 in B) and a bare
   call statement `f()` — neither is a two-LHS assignment; deciding whether the dropped value
   is an error needs `go/types`, which the provider does not use. Comma-ok forms on a non-call
@@ -409,7 +435,8 @@ resolved to the import. Rules that resolve imports declare these three limits.
   and is not seen.
 - **Fires on, known noise.** A method or local function whose last result is a `bool` or
   any other non-error value (`m.Load(k)` on a `sync.Map`) — not resolvable without types.
-  The table above covers package functions only. The import-resolution limits apply.
+  The table above covers package functions only. The import-resolution limits apply: a
+  dot-imported table function (`Cut(…)` under `. "strings"`) is not resolved and fires.
 - **Negative fixtures.** Each table function, called through a plain and an aliased import;
   `_ = f()`; bare `f()`; `v, _ := m[k]`; `v, _ := x.(T)`; `v, _ := <-ch`; package-level
   `var v, _ = f()` (declared not seen). Positive control in
@@ -483,16 +510,20 @@ resolved to the import. Rules that resolve imports declare these three limits.
 - **Refinement.**
   - No hit inside a function declared `init` with no receiver.
   - No hit inside a function or method whose name is `Must`, or starts with `Must` or `must`
-    followed by an upper-case letter (`MustParse`, `mustLoad`). `Mustard` is not exempt.
+    followed by an upper-case letter (`MustParse`, `mustLoad`). `Mustard` is not exempt, and
+    neither is a bare `must` (this spec's default; the Google guide names `MustXYZ` and
+    `mustXYZ` only).
   - **User-defined `panic`: guarded, not just declared.** A file that declares its own
-    top-level `panic` (function, variable or constant) gets no PRAC-005 hit, with the same
+    top-level `panic` (function, type, variable or constant — a type turns `panic(x)` into a
+    conversion) gets no PRAC-005 hit, with the same
     file-scoped guard PRAC-003 uses for `any`. Chosen over a bare declaration because the
     message ("panic aborts the program") would be false for such a function — an R1
     violation — and the guard already exists and is tested. Limits of the guard: a
     redeclaration in another file of the package, or a local `panic := …` inside a
     function, is not seen.
-- **Census.** 1 / 8 in A, 3 / 11 in B, before the refinement; how many fall under the `init`
-  or `Must` exemptions was not counted and is re-measured in T3.
+- **Census.** 1 / 8 in A, 3 / 11 in B, before the refinement. Re-measured by the real rule in
+  T3: the same after it — none of those hits falls under the `init` or `Must` exemptions or
+  the user-defined-`panic` guard.
 - **Does NOT see / fires on.** A panic recovered inside the same package (Effective Go allows
   it as an implementation detail) still fires; a panic in a package-level variable initializer
   outside any function still fires; a function literal defined inside `init` or a `Must…`
@@ -518,19 +549,29 @@ resolved to the import. Rules that resolve imports declare these three limits.
 - **Flags.** A call to `os.Exit`, `log.Fatal`, `log.Fatalf` or `log.Fatalln`, resolved through
   the file's imports to the standard `os` and `log` packages, whose nearest enclosing function
   declaration is not `func main()` of `package main`.
-- **Exempt.** `TestMain(m *testing.M)` in a `_test.go` file: the `testing` documentation says
-  `m.Run` returns "an exit code that may be passed to os.Exit".
+- **Exempt.** `func TestMain(m *testing.M)`: the `testing` documentation says `m.Run` returns
+  "an exit code to pass to os.Exit" (`go doc testing.M.Run`, Go 1.26.12). It is recognised by
+  its signature, with `testing` resolved through the file's imports — **never by the file
+  name**: R2 says no rule decides test-ness from the path. (This bullet first said "in a
+  `_test.go` file", which contradicted R2; corrected in T3. `go test` only runs a `TestMain`
+  from a `_test.go` file, so the two readings differ only for a function nobody runs.)
+- **Also flags.** `init` of package `main` (the Uber guide says only in `main()`), a method
+  named `main`, a function named `main` in a package that is not `main`, and a package-level
+  function literal.
 - **Severity.** `low` (proposed).
-- **Census.** 0 / 0 in A, 1 / 0 in B.
+- **Census.** 0 / 0 in A, 1 / 0 in B (the real rule agrees with the replica).
 - **Does NOT see.** Helper functions that exit on the caller's behalf (the hit lands inside the
   helper, never at its call sites); methods on a `*log.Logger` value (`logger.Fatal`, needs
-  types); third-party loggers' fatal calls; `syscall.Exit`; the import-resolution limits.
+  types); third-party loggers' fatal calls (a logger imported under the name `log` is resolved
+  by its path and not flagged); `syscall.Exit`; `os.Exit` taken as a value; the
+  import-resolution limits.
   A function literal inside `main` that exits is not flagged (its nearest declaration is
   `main`).
 - **Negative fixtures.** `os.Exit` in `main`; `log.Fatal` in a goroutine literal started from
-  `main`; `os.Exit(m.Run())` in `TestMain`; a local type with a method named `Fatal`.
-  Positive controls: `log.Fatalf` in a library function; `os.Exit` in a helper of
-  `package main`; `os.Exit` through an aliased import.
+  `main`; `os.Exit(m.Run())` in `TestMain`, in a `.go` and in a `_test.go` file alike; a local
+  type with a method named `Fatal`; a third-party logger imported as `log`. Positive controls:
+  `log.Fatalf` in a library function; `os.Exit` in a helper of `package main`; `os.Exit`
+  through an aliased import; a `TestMain` whose `M` is not `testing.M`.
 
 ### PRAC-007 — HTTP request through the default client (new)
 
@@ -542,21 +583,29 @@ resolved to the import. Rules that resolve imports declare these three limits.
 - **Flags.** A call to the package functions `http.Get`, `http.Head`, `http.Post`,
   `http.PostForm`, or to the same four methods on `http.DefaultClient`, resolved through the
   file's imports to `net/http`. The message states what the code established: the request goes
-  through `http.DefaultClient`, whose `Timeout` is zero (no timeout) unless the program assigns
-  it, and these calls cannot carry a per-request context deadline.
-- **`http.DefaultClient.Do`** is in the owner's decided list but is **not flagged until
-  Open decision (d) is settled**: a request passed to `Do` can carry a context deadline, so
-  "cannot carry a timeout" would be an affirmation the rule did not check (R1).
+  through `http.DefaultClient`, whose `Timeout` is zero unless the program sets it or replaces
+  `http.DefaultClient` (the package functions read the variable at call time); `net/http`
+  documents a zero `Timeout` as no timeout; and these calls cannot carry a per-request context
+  deadline. It also says that the default transport bounds only dialing and the TLS handshake
+  (`http.DefaultTransport`: a 30-second dial timeout and a 10-second TLS handshake timeout,
+  `go doc net/http.DefaultTransport`), so it never claims the request cannot time out at all —
+  the earlier wording "(no timeout)" did. Corrected in T3.
+- **`http.DefaultClient.Do` is not flagged — decided (owner, 2026-12-12, Open decision (d)).**
+  A request passed to `Do` can carry a context deadline, so "cannot carry a timeout" would be
+  an affirmation the rule did not check (R1). It is declared as a form the rule does not see.
 - **Severity.** `medium` (proposed).
 - **Overlap, declared.** golangci-lint's `noctx` ("Detects function and method with missing
   usage of context.Context") is disabled by default.
 - **Census.** 0 / 0 in both corpora.
-- **Does NOT see.** Custom clients, including `&http.Client{}` with no `Timeout` (needs
-  dataflow); a program that assigns `http.DefaultClient.Timeout` elsewhere (the rule cannot
-  see other files; the message is conditioned on it); transport-level timeouts; third-party
-  HTTP clients; the import-resolution limits.
-- **Negative fixtures.** `client.Get(u)` on a local `&http.Client{Timeout: …}`;
-  `http.NewRequestWithContext` plus a custom client's `Do`; a local function named `Get`.
+- **Does NOT see.** `http.DefaultClient.Do` (decision (d)); custom clients, including
+  `&http.Client{}` with no `Timeout` (needs dataflow); a program that assigns
+  `http.DefaultClient.Timeout` or replaces `http.DefaultClient` elsewhere (the rule cannot see
+  other files; the message is conditioned on it); transport-level timeouts; third-party HTTP
+  clients; these functions taken as a value; the import-resolution limits.
+- **Negative fixtures.** `http.DefaultClient.Do(req)`; `client.Get(u)` on a local
+  `&http.Client{Timeout: …}`; `http.NewRequestWithContext` plus a custom client's `Do`; a local
+  function named `Get`; a package from another module imported as `http`; a field named
+  `DefaultClient` on a local value; an assignment to `http.DefaultClient.Timeout`.
   Positive controls: `http.Get(u)`; `http.DefaultClient.Post(…)`; an aliased `net/http`
   import.
 
@@ -578,11 +627,13 @@ resolved to the import. Rules that resolve imports declare these three limits.
 - **Does NOT see.** `http.Server{}` literals whose fields are set later, or never (needs
   dataflow); third-party routers that start their own server; the package-level `http.Serve`
   and `http.ServeTLS`, which also build a `Server` with no timeouts (`&Server{Handler:
-  handler}`) but are not in the decided list — recorded as candidates; the import-resolution
-  limits.
+  handler}`) but are not in the decided list — recorded as candidates; these functions taken
+  as a value; the import-resolution limits.
 - **Negative fixtures.** `srv := &http.Server{ReadHeaderTimeout: …}; srv.ListenAndServe()`; a
-  local function named `ListenAndServe`. Positive controls: `http.ListenAndServe(":8080", nil)`
-  and `http.ListenAndServeTLS(…)`.
+  local function named `ListenAndServe`; a package from another module imported as `http`;
+  `http.Serve` and `http.ServeTLS` (declared not seen). Positive controls:
+  `http.ListenAndServe(":8080", nil)`, `http.ListenAndServeTLS(…)`, and
+  `log.Fatal(http.ListenAndServe(…))` in `func main`, which is PRAC-008 and not PRAC-006.
 
 ### Candidates left out, recorded
 
@@ -590,6 +641,26 @@ resolved to the import. Rules that resolve imports declare these three limits.
   `context.Context` — 0 hits in both corpora, and an intentional detach exists.
 - A struct field of type `context.Context` — 2 / 1 in B, no row in A.
 - `http.Serve` / `http.ServeTLS` (see PRAC-008).
+
+### Corrections from the T3 attack
+
+The owner's rule — every spec that is read is attacked before code — was applied to this
+section when slice T3 read it. What the pass found and what changed:
+
+| # | finding | kind | what changed |
+|---|---|---|---|
+| 1 | PRAC-007's message, "whose `Timeout` is zero (no timeout)", over-claimed: `http.DefaultTransport` bounds dialing (30 s) and the TLS handshake (10 s); and the package functions read `http.DefaultClient` at call time, so a program that *replaces* the client also changes the answer | R1 (message claims more than it checks) | the message is conditioned on both and names the transport bound (PRAC-007) |
+| 2 | PRAC-006 exempted `TestMain` "in a `_test.go` file", which makes the rule consult the path — R2 forbids it | inconsistency | exempt by signature, `testing` resolved through the imports (PRAC-006) |
+| 3 | PRAC-005's guard listed "function, variable or constant"; a top-level `type panic` turns `panic(x)` into a conversion, and the shared guard already treats a type as a redeclaration of `any` | false affirmation | the guard counts a type too (PRAC-005) |
+| 4 | an explicit instantiation `slices.BinarySearch[[]int](…)` wraps the selector in an index expression; without unwrapping it a table function would still fire | technical gap | the call is unwrapped before resolution (PRAC-001) |
+| 5 | a dot-imported table function is not resolved, so it fires — the shared import limits say so, PRAC-001's section did not | undeclared noise | declared (PRAC-001) |
+| 6 | PRAC-002 and PRAC-003 had shipped without their forms-not-seen in the provider's coverage limits | undeclared limit | every rule now declares one |
+| 7 | the census rows were the replica's; the real rule differs on PRAC-001 (A) and PRAC-003 | evidence | the real rule's counts are recorded above |
+
+Left at this spec's default, because they decide what the user is told or which code is
+flagged (owner's decisions): a bare `must` is not exempt from PRAC-005; `http.Serve` and
+`http.ServeTLS` are not flagged by PRAC-008; PRAC-006 flags `init` of package `main`; the
+severities of PRAC-006, PRAC-007 and PRAC-008 stay the proposal.
 
 ### What stays with the agent, stated as non-coverage
 
@@ -608,7 +679,7 @@ https://go.dev/doc/go1.23).
 ## Open decisions (owner)
 
 These are the owner's. The spec does not decide them; every requirement and test that
-depends on one is marked **[depends on (b)]**, **[depends on (c)]** or **[depends on (d)]**.
+depends on one is marked **[depends on (b)]** or **[depends on (c)]**. Decision (d) is closed.
 
 **(b) Practices in `codefit-scan-all`: by default, or opt-in.**
 - *By default:* every existing user's `score.global` moves on upgrade (R6), and a user
@@ -626,10 +697,11 @@ depends on one is marked **[depends on (b)]**, **[depends on (c)]** or **[depend
   makes practices the one dimension a partial map may omit, which `MissingWeights`'s current
   contract (ADR 0021) does not allow, so it needs its own ADR.
 
-**(d) `http.DefaultClient.Do` in PRAC-007.** Surfaced by the attack on the decided rule list.
-- *Flag it:* the message can only state that the client has no `Timeout`; it cannot say the
-  request has no deadline, because the request's context may carry one.
-- *Leave it out (this spec's default until decided):* declared as a form not seen.
+**(d) `http.DefaultClient.Do` in PRAC-007 — decided (owner, 2026-12-12).** Leave it out:
+PRAC-007 does not flag `http.DefaultClient.Do`, and the rule's coverage limit declares it as a
+form not seen, because the request passed to `Do` may carry a context deadline the rule cannot
+see. (The other option was to flag it with a message that could only say the client has no
+`Timeout`.)
 
 ## Out of scope, stated
 
