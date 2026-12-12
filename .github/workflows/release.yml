@@ -7,8 +7,39 @@ on:
 permissions:
   contents: write
 
+# The build tags .goreleaser.yaml publishes with (builds[0].flags). The test job
+# passes them only as -tags "$RELEASE_TAGS". Keep this list in sync with
+# .goreleaser.yaml and the Makefile TAGS by hand: the 0.2 line has no lock test
+# for it.
+env:
+  RELEASE_TAGS: grammar_subset,grammar_subset_typescript,grammar_subset_tsx
+
 jobs:
+  test:
+    name: test under the release build tags
+    runs-on: ubuntu-latest
+    # Read-only: this job only checks the tagged commit out and tests it.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+
+      - name: go vet (release build tags)
+        run: go vet -tags "$RELEASE_TAGS" ./...
+
+      - name: go test (release build tags)
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -tags "$RELEASE_TAGS" ./...
+
   goreleaser:
+    # A red suite publishes nothing: goreleaser starts only after the test job
+    # passes on the tagged commit.
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,7 +48,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
 
       - uses: goreleaser/goreleaser-action@v6
         with:

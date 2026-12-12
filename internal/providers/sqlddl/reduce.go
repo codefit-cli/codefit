@@ -1708,9 +1708,27 @@ func (b *builder) applyColumn(t *db.Table, def string, pos db.Pos) {
 	if m := reReferences.FindStringSubmatchIndex(mods); m != nil && isTopLevelOffset(mods, m[0]) {
 		t.ForeignKeys = append(t.ForeignKeys, db.ForeignKey{
 			Pos: pos, Columns: []string{col.Name},
-			RefTable: normalizeName(mods[m[2]:m[3]]), RefColumns: splitIdents(mods[m[4]:m[5]]),
+			RefTable: normalizeName(mods[m[2]:m[3]]), RefColumns: splitIdents(referencedColumnList(mods, m)),
 		})
 	}
+}
+
+// referencedColumnList is the text of the referenced column list reReferences
+// matched in s, m being its FindStringSubmatchIndex result, or "" when the
+// clause has none. The list is OPTIONAL in the grammar — "If the refcolumn list
+// is omitted, the primary key of the reftable is used" (PostgreSQL; SQL Server
+// alike) — so with no list (`pid INT REFERENCES p`, or a quoted name the name
+// group stops inside) group 2 is unmatched and its bounds are -1. Slicing them
+// is what panicked up to v0.2.10 ("slice bounds out of range [:-1]") and ended
+// `codefit mcp serve`. "" is what FindStringSubmatch gives the table-level
+// `FOREIGN KEY (pid) REFERENCES p` in parseForeignKey, so both forms go through
+// splitIdents to the one representation of "no column list": no referenced
+// columns.
+func referencedColumnList(s string, m []int) string {
+	if m[4] < 0 {
+		return ""
+	}
+	return s[m[4]:m[5]]
 }
 
 // isTopLevelOffset reports whether the byte at off in s sits at paren depth 0,
