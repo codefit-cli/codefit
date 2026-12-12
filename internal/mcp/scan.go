@@ -393,8 +393,8 @@ func ruleEntry(id, family string, rs providers.RuleSet) coverage.Entry {
 // stays reachable from the same entry.
 func notRunEntry(id, family, language string, rs providers.RuleSet) coverage.Entry {
 	e := ruleEntry(id, family, rs)
-	notRun := fmt.Sprintf(" — implemented in the %s provider but NOT run: no codefit tool runs %s rules today "+
-		"(there is no %s sensor), so no scan reports it and a clean scan says nothing about it", language, family, family)
+	notRun := fmt.Sprintf(" — implemented in the %s provider but NOT run: no codefit tool runs %s rules for %s "+
+		"today, so no scan reports it and a clean scan says nothing about it", language, family, language)
 	e.Claim += notRun
 	if e.Detail != "" {
 		e.Detail += notRun
@@ -404,9 +404,9 @@ func notRunEntry(id, family, language string, rs providers.RuleSet) coverage.Ent
 
 // deriveManifest serves declared PRACTICES rules as not_covered, never as
 // deterministic. Declared says what the provider implements (ADR 0064), not
-// what codefit runs: no production path calls AnalyzePractices for any language
-// (there is no practices sensor and no tool that runs one), so a practices rule
-// is never checked by any scan. Serving it as deterministic told an agent a clean
+// what codefit runs: the practices sensor (internal/sensors/practices) is the
+// only production caller of AnalyzePractices, and no tool runs that sensor, so a
+// practices rule is never checked by any scan. Serving it as deterministic told an agent a clean
 // scan had checked it. This holds for every provider, not only Go, and stops
 // holding only by a deliberate change when a practices tool exists — pinned by
 // TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices.

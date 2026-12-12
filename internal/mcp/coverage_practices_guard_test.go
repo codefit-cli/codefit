@@ -18,12 +18,11 @@ import (
 	"github.com/codefit-cli/codefit/internal/providers/registry"
 )
 
-// practicesUses walks every Go file of the module (testdata, vendor and dot
-// directories skipped) and returns the files that use the AnalyzePractices
-// method — any selector `x.AnalyzePractices`, called or passed as a value —
-// split into production files and test files. Declaring the method (the
-// interface field, a provider's method) is not a use.
-func practicesUses(t *testing.T) (production, tests []string) {
+// moduleGoFiles walks every Go file of the module (testdata, vendor and dot
+// directories skipped) and returns the files for which match reports true,
+// split into production files and test files, as module-relative slash paths.
+// A file is parsed only when its bytes contain needle.
+func moduleGoFiles(t *testing.T, needle string, match func(*ast.File) bool) (production, tests []string) {
 	t.Helper()
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -52,24 +51,18 @@ func practicesUses(t *testing.T) (production, tests []string) {
 		if err != nil {
 			return err
 		}
-		if !bytes.Contains(src, []byte("AnalyzePractices")) {
+		if !bytes.Contains(src, []byte(needle)) {
 			return nil
 		}
 		f, err := parser.ParseFile(fset, path, src, 0)
 		if err != nil {
 			return err
 		}
-		used := false
-		ast.Inspect(f, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "AnalyzePractices" {
-				used = true
-			}
-			return !used
-		})
-		if !used {
+		if !match(f) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
 		if strings.HasSuffix(path, "_test.go") {
 			tests = append(tests, rel)
 		} else {
@@ -78,9 +71,44 @@ func practicesUses(t *testing.T) (production, tests []string) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("walking the module for AnalyzePractices uses: %v", err)
+		t.Fatalf("walking the module for %q: %v", needle, err)
 	}
 	return production, tests
+}
+
+// practicesUses returns the files that use the AnalyzePractices method — any
+// selector `x.AnalyzePractices`, called or passed as a value. Declaring the
+// method (the interface field, a provider's method) is not a use.
+func practicesUses(t *testing.T) (production, tests []string) {
+	t.Helper()
+	return moduleGoFiles(t, "AnalyzePractices", func(f *ast.File) bool {
+		used := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "AnalyzePractices" {
+				used = true
+			}
+			return !used
+		})
+		return used
+	})
+}
+
+// practicesSensorPackage is the one production package allowed to call
+// AnalyzePractices: the practices sensor. Every tool that runs practices rules
+// runs them through it.
+const practicesSensorPackage = "github.com/codefit-cli/codefit/internal/sensors/practices"
+
+// practicesSensorImporters returns the files that import the practices sensor.
+func practicesSensorImporters(t *testing.T) (production, tests []string) {
+	t.Helper()
+	return moduleGoFiles(t, "internal/sensors/practices", func(f *ast.File) bool {
+		for _, imp := range f.Imports {
+			if strings.Trim(imp.Path.Value, `"`) == practicesSensorPackage {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices is the
@@ -90,12 +118,17 @@ func practicesUses(t *testing.T) (production, tests []string) {
 // declared practices id may be served as deterministic — neither by the derived
 // floor nor by a hand-written manifest.
 //
-// WHEN THIS MUST CHANGE: the day a practices sensor or tool runs the rules
-// (roadmap H1, docs/specs/practices-dimension.md), a production file will use
-// AnalyzePractices and this test fails on purpose. That change must then update
-// deriveManifest to serve as deterministic exactly the practices ids that tool
-// runs, for the languages it runs them for, and rewrite this guard to check that
-// narrower fact. Deleting the guard is not the update.
+// The narrower fact it checks now that the practices sensor exists
+// (internal/sensors/practices): AnalyzePractices is called in production ONLY
+// by that sensor, and while no production file imports the sensor, nothing
+// runs it — so nothing runs practices rules.
+//
+// WHEN THIS MUST CHANGE: the day a tool runs the sensor (roadmap H1,
+// docs/specs/practices-dimension.md R7), a production file imports it and this
+// test fails on purpose. That change must then update deriveManifest to serve
+// as deterministic exactly the practices ids that tool runs, for the languages
+// it runs them for, and rewrite this guard to check that narrower fact.
+// Deleting the guard is not the update.
 func TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices(t *testing.T) {
 	production, tests := practicesUses(t)
 	// Positive control: the walk must SEE a use when one exists. The Go
@@ -106,10 +139,21 @@ func TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices(t *testi
 			"(internal/providers/golang/golang_test.go calls it), so an empty production list proves nothing")
 	}
 	t.Logf("AnalyzePractices uses — production: %v; tests: %v", production, tests)
-	if len(production) > 0 {
-		t.Fatalf("a production file now uses AnalyzePractices: %v. If a tool runs practices rules, "+
+	for _, f := range production {
+		if !strings.HasPrefix(f, "internal/sensors/practices/") {
+			t.Errorf("%s calls AnalyzePractices outside the practices sensor: practices rules must run through "+
+				"internal/sensors/practices, the one place their walk, criticality and fingerprints live", f)
+		}
+	}
+	importers, importerTests := practicesSensorImporters(t)
+	if len(importerTests) == 0 {
+		t.Fatal("positive control failed: the walk found no import of the practices sensor even in tests " +
+			"(internal/mcp/scope_test.go imports it), so an empty production list proves nothing")
+	}
+	if len(importers) > 0 {
+		t.Fatalf("a production file now imports the practices sensor: %v. If a tool runs practices rules, "+
 			"deriveManifest must serve the ids it runs as deterministic and this guard must be rewritten "+
-			"for that narrower fact (see this test's doc comment)", production)
+			"for that narrower fact (see this test's doc comment)", importers)
 	}
 
 	checked := 0

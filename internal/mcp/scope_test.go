@@ -7,9 +7,11 @@ import (
 
 	"github.com/codefit-cli/codefit/internal/core/baseline"
 	"github.com/codefit-cli/codefit/internal/core/findings"
+	"github.com/codefit-cli/codefit/internal/providers/golang"
 	"github.com/codefit-cli/codefit/internal/providers/typescript"
 	"github.com/codefit-cli/codefit/internal/sensors"
 	sensordb "github.com/codefit-cli/codefit/internal/sensors/db"
+	"github.com/codefit-cli/codefit/internal/sensors/practices"
 	"github.com/codefit-cli/codefit/internal/sensors/security"
 )
 
@@ -23,6 +25,7 @@ func registeredSensors() []sensors.Sensor {
 	return []sensors.Sensor{
 		security.New(typescript.New()),
 		sensordb.New(typescript.New()),
+		practices.New(golang.New()),
 		// + review, complexity, tests, … as they are built — one line each.
 	}
 }
@@ -42,6 +45,13 @@ func TestOwnedCategories_NoOverlap(t *testing.T) {
 	}
 	if len(owner) == 0 {
 		t.Fatal("no owned categories declared")
+	}
+	// TC7 (docs/specs/practices-dimension.md R5): the practices sensor is in the
+	// list, and the category it owns is its own. Without this, a practices
+	// sensor dropped from registeredSensors() would leave the loop above green.
+	if got := owner[string(findings.DimensionPractices)]; got != "practices" {
+		t.Errorf("category %q is owned by %q, want the practices sensor — is it listed in registeredSensors()?",
+			findings.DimensionPractices, got)
 	}
 }
 

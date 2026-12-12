@@ -80,11 +80,13 @@ func (*Provider) AnalyzeSecurity(src providers.SourceFile) ([]findings.Finding, 
 	return securityChecks(p), nil
 }
 
-// AnalyzePractices runs the Go best-practice checks.
+// AnalyzePractices runs the Go best-practice checks. A file that does not parse
+// is answered with the parser's error wrapped so it carries its first error
+// line (see parseError); the message is unchanged.
 func (*Provider) AnalyzePractices(src providers.SourceFile) ([]findings.Finding, error) {
 	p, err := parse(src.Path, src.Content)
 	if err != nil {
-		return nil, err
+		return nil, &parseError{err: err}
 	}
 	return practiceChecks(p), nil
 }
