@@ -17,8 +17,9 @@ All notable changes to codefit are documented here. The format is based on
 ### Added
 
 - **`codefit-check-practices`, for Go only.** A standalone MCP tool that runs the
-  Go provider's four best-practice rules — `PRAC-001`, `PRAC-002`, `PRAC-003`,
-  `PRAC-005`, exactly as they behave on `main` — through a new practices sensor.
+  Go provider's best-practice rules — first the four that existed (`PRAC-001`,
+  `PRAC-002`, `PRAC-003`, `PRAC-005`), seven with the rule set below — through a new
+  practices sensor.
   It is **not** run by `codefit-scan-all`, so the `scan-all` score is unchanged,
   and it never blocks. Any other language answers `measured: false` ("codefit has
   no practice rules for <language> yet"), and so does a run that audited nothing:
@@ -29,14 +30,41 @@ All notable changes to codefit are documented here. The format is based on
   by `project.path_criticality` or, without it, by the Go provider's defaults
   (ADR 0103). It reads `.codefit-baseline` and never writes it. The response has a
   byte budget of its own. ADR 0102 records the new `PracticesCheck` exposure flag.
+- **Three Go practice rules, run by `codefit-check-practices`** (ADR 0104), chosen
+  from Go's primary sources and a census. `PRAC-006` reports `os.Exit`,
+  `log.Fatal`, `log.Fatalf` or `log.Fatalln` outside `func main` of package `main`
+  (`func TestMain(m *testing.M)` is exempt by its signature); its message states that
+  the process ends there and deferred functions do not run, and does not call it a
+  defect. `PRAC-007` reports `http.Get`, `http.Head`, `http.Post`, `http.PostForm`
+  and the same four methods on `http.DefaultClient`: the request goes through a
+  client whose `Timeout` is zero unless the program sets or replaces it, and the
+  call takes no context; `http.DefaultClient.Do` is not flagged (the request may
+  carry a context deadline). `PRAC-008` reports the package-level
+  `http.ListenAndServe` and `http.ListenAndServeTLS`, whose server has no read,
+  header, write or idle timeout. Their severities — `low`, `medium`, `medium` — are a
+  proposal pending the owner. `codefit-scan-all` does not run them.
 
 ### Changed
 
+- **`PRAC-001` no longer fires on a discarded bool from 13 standard-library
+  functions** whose last result is a bool (`strings`/`bytes` `Cut`, `CutPrefix`,
+  `CutSuffix`, `os.LookupEnv`, `slices.BinarySearch`, `slices.BinarySearchFunc`,
+  `sort.Find`, `runtime.Caller`, `runtime/debug.ReadBuildInfo`,
+  `net/netip.AddrFromSlice`), resolved through the file's imports. On codefit itself
+  that removed 9 of 140 hits.
+- **`PRAC-005` no longer fires inside `func init()`, in a function or method named
+  `Must`, `MustX` or `mustX`, or in a file that declares its own top-level `panic`.**
+- **Every Go practice rule declares what it does not see.** `codefit-coverage` for Go
+  marks each `PRAC-*` entry as carrying a declared limit and states it in the detail;
+  `codefit-check-practices` lists the limits in `coverage.limits` (about 5 KB of its
+  response budget, so fewer findings are rendered before the tail is withheld; the
+  counts and the score still cover every finding).
 - **`codefit-coverage` for Go serves `PRAC-001`, `PRAC-002`, `PRAC-003` and
-  `PRAC-005` as `deterministic`** (they were `not_covered`), each claim saying
+  `PRAC-005` as `deterministic`** (they were `not_covered`), and the new `PRAC-006`,
+  `PRAC-007` and `PRAC-008` the same way, each claim saying
   it is run by `codefit-check-practices` only and not by `codefit-scan-all`.
 - **The generated skill (`codefit init`) teaches `codefit-check-practices`.** For a
-  Go project it names the four rules, says `codefit-scan-all` does not run them, and
+  Go project it names the Go rules, says `codefit-scan-all` does not run them, and
   explains `changed_files` and the withheld tail of the budget; for any other language
   it says the tool answers `measured: false`. Either way it says a `measured: false`
   answer is not a clean result. Only a Go project's skill description adds a

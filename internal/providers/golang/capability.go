@@ -7,17 +7,17 @@ import (
 )
 
 // Capability declares what the Go provider implements, measured against
-// security.go/practices.go/surface.go at main@ee0b263: 6 security rule IDs, 4
-// practices rule IDs, and exactly ONE surface category (authz — HTTP
-// handlers, surface.go). Both RuleSets are Enumerable:false: Go's detectors
-// have no All()/ID() rule-registry loader (unlike TypeScript's YAML-backed
-// security rules), so Declared is a hand-maintained mirror of the switch in
-// security.go/practices.go, not a derived list — Control A
-// (internal/providers/typescript's Enumerable:true declaration) does not
-// apply here. CoverageManifest is false: the Go provider implements no
-// CoverageManifest() method today (P1-4b's coverage-manifest half stays
-// open; R1, ADR 0065, makes codefit-coverage derive an honest answer for
-// go without one).
+// security.go/practices.go/surface.go at main@ee0b263: 6 security rule IDs, the
+// practices rule IDs (recounted with the Go rule set, ADR 0104), and exactly
+// ONE surface category (authz — HTTP handlers, surface.go). Both RuleSets are
+// Enumerable:false: Go's detectors have no All()/ID() rule-registry loader
+// (unlike TypeScript's YAML-backed security rules), so Declared is a
+// hand-maintained mirror of the switch in security.go/practices.go, not a
+// derived list — Control A (internal/providers/typescript's Enumerable:true
+// declaration) does not apply here. CoverageManifest is false: the Go provider
+// implements no CoverageManifest() method today (P1-4b's coverage-manifest
+// half stays open; R1, ADR 0065, makes codefit-coverage derive an honest
+// answer for go without one).
 //
 // Practices.Excluded carries PRAC-004 — permanently dropped per ADR 0056,
 // not merely unimplemented: it fired on every `go` statement claiming "no
@@ -60,7 +60,7 @@ func (*Provider) Capability() providers.Capability {
 			},
 		},
 		Practices: providers.RuleSet{
-			Declared:   []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005"},
+			Declared:   []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005", "PRAC-006", "PRAC-007", "PRAC-008"},
 			Enumerable: false,
 			Excluded: []providers.ExcludedRule{
 				{
@@ -72,6 +72,16 @@ func (*Provider) Capability() providers.Capability {
 						"and the practices dimension is deterministic by spec, with no surface " +
 						"channel to route an uncertain signal into",
 				},
+			},
+			// Each rule's forms not seen, cited by reference from practices.go.
+			Limits: []providers.RuleLimit{
+				{ID: "PRAC-001", Limit: limitPRAC001},
+				{ID: "PRAC-002", Limit: limitPRAC002},
+				{ID: "PRAC-003", Limit: limitPRAC003},
+				{ID: "PRAC-005", Limit: limitPRAC005},
+				{ID: "PRAC-006", Limit: limitPRAC006},
+				{ID: "PRAC-007", Limit: limitPRAC007},
+				{ID: "PRAC-008", Limit: limitPRAC008},
 			},
 		},
 		Surface:          []surface.Category{surface.CategoryAuthz},

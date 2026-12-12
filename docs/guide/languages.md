@@ -8,12 +8,14 @@
 ### What runs today, before you install
 
 Reach is **per dimension AND per language**, and this is the first thing to know —
-not a footnote. Two of the five dimensions codefit is scoped to audit ship today:
+not a footnote. Two of the six dimensions codefit is scoped to audit ship today, and a third —
+best practices — runs for Go only, outside `codefit-scan-all`:
 
 | dimension | what runs on `main` |
 |---|---|
 | **Security** (rules + surface mapping) | **TypeScript** — 4 of 4 surface categories · **Go** — 6 rules, 1 of 4 categories (`authz`) · **any other language: refused with an error**, never a false all-clear |
 | **Database** (schema structure) | **any language** — the schema parser resolves by file shape (`.prisma` / `.sql`), never by your project's language |
+| **Practices** (best-practice rules) | **Go** — 7 rules, run only by the standalone `codefit-check-practices`; `codefit-scan-all` does **not** run them, so `by_dimension.practices` stays `null` · **any other language: `measured: false`** ("not measured", with a note), never a clean result |
 | Complexity · Regression risk · Deep-review quality | **not built** — no sensor exists; they are scope, not capability |
 
 So: a Python or Java backend gets the **database** dimension audited if it declares
@@ -31,7 +33,7 @@ Full breakdown: [Status](#status--phase-2-the-database-dimension-olap-closed) ·
 usable today**: the finding cache and `changed_files` scoping (H0), and the closing
 protocol (H4) — the agent records what it reasoned, `scan-all` hands it back, and a
 confirmed still-present problem counts in the score. The practices dimension is
-**partly built**: `codefit-check-practices` runs four best-practice rules for **Go
+**partly built**: `codefit-check-practices` runs seven best-practice rules for **Go
 only**, and `codefit-scan-all` does not run them. The tests/regression and
 deep-review dimensions are **not built**, and the
 phase does not close until `codefit-review-code` exists. See
@@ -159,7 +161,8 @@ by design (surface is a question for the agent, so it is never scored) but reads
 **literal values in the query model** — carrying the WHERE's literals so the
 cross can infer cardinality from usage (a `String` used as an enum, a `DateTime` used
 as a flag) and tell an equality filter from a range, the two field-observed limits of
-the index-vs-query cross; Phase 3 code review / best practices / tests; Phase 4
+the index-vs-query cross; Phase 3 code review / tests, and best practices beyond Go
+and inside `codefit-scan-all`; Phase 4
 knowledge packs + `update`.
 See the [PRD](../PRD-codefit-v1.4.md) §25 and [VERSIONING.md](../../VERSIONING.md).
 
@@ -190,10 +193,14 @@ Concretely, on `main` — so you know exactly what to expect without reading
   loop over a literal 3-element array is enumerated exactly like one over an unbounded
   query result, with the iterated source named as a fact so the agent dismisses it at a
   glance.
-- **Best practices (Go only, standalone).** `codefit-check-practices` runs four
+- **Best practices (Go only, standalone).** `codefit-check-practices` runs seven
   deterministic Go rules — `PRAC-001` (a trailing return value discarded with `_`),
   `PRAC-002` (`defer` inside a loop), `PRAC-003` (the empty interface), `PRAC-005`
-  (`panic` outside package `main`). Files under `testdata` and generated files are
+  (`panic` outside package `main`), `PRAC-006` (`os.Exit` or `log.Fatal*` outside
+  `func main`), `PRAC-007` (a request through `http.DefaultClient` that takes no
+  context) and `PRAC-008` (the package-level `http.ListenAndServe`, a server with no
+  timeouts). Each rule's limits are declared in its `coverage` block and in
+  [COVERAGE.md](../../COVERAGE.md). Files under `testdata` and generated files are
   not checked and are counted; a file that does not parse is listed, not fatal. It
   is **not** run by `codefit-scan-all`. Every other language answers
   `measured: false` — not measured, never a clean result.
@@ -388,7 +395,7 @@ switched-off run does.
 
 | Language / Ecosystem | Status |
 | --- | --- |
-| **Go** | `codefit-scan-security`, `codefit-scan-endpoint`, and `codefit-scan-all` audit Go code: **6** declared deterministic security rules (hardcoded secrets, SQL injection by string concatenation, OS command injection by string concatenation, an env var read without a default, insecure `math/rand` fed into a security value, weak hashing with MD5/SHA-1) and **1 of 4** surface categories mapped (`authz` — HTTP handlers; IDOR, over-fetching, and N+1 are not mapped for Go). Every `codefit-coverage`/scan response for Go states this reach explicitly (a `surface_coverage` field naming what was mapped and what was not), never a bare pass/fail. `codefit-scan-all` also audits the DB dimension (schema-only) when `database.schema_paths` is configured. `codefit-check-practices` runs **4** best-practice rules (`PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`); `codefit-scan-all` does not run them. |
+| **Go** | `codefit-scan-security`, `codefit-scan-endpoint`, and `codefit-scan-all` audit Go code: **6** declared deterministic security rules (hardcoded secrets, SQL injection by string concatenation, OS command injection by string concatenation, an env var read without a default, insecure `math/rand` fed into a security value, weak hashing with MD5/SHA-1) and **1 of 4** surface categories mapped (`authz` — HTTP handlers; IDOR, over-fetching, and N+1 are not mapped for Go). Every `codefit-coverage`/scan response for Go states this reach explicitly (a `surface_coverage` field naming what was mapped and what was not), never a bare pass/fail. `codefit-scan-all` also audits the DB dimension (schema-only) when `database.schema_paths` is configured. `codefit-check-practices` runs **7** best-practice rules (`PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`, `PRAC-006`, `PRAC-007`, `PRAC-008`); `codefit-scan-all` does not run them. |
 | **TypeScript / Next.js / Express / Fastify / NestJS / Prisma** | Deterministic security rules (5 categories, any TS file) + surface mapping (IDOR, authz, over-fetching, N+1) for Next.js App Router, Server Actions, Express, Fastify, and NestJS. Cross-file resource access is signalled (`indirect_access`), not followed. Validated against real Next.js, Express/Prisma, and NestJS/Prisma backends. No practice rules yet: `codefit-check-practices` answers `measured: false`. |
 | Java / Spring | Roadmap |
 | Python / FastAPI / Django | Roadmap |

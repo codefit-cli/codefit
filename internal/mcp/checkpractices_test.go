@@ -97,12 +97,17 @@ func assertNotMeasured(t *testing.T, top map[string]json.RawMessage, wantNote st
 	}
 }
 
+// goPracticeRules is the Go rule set the owner decided (docs/specs/
+// practices-dimension.md, "The Go rule set"), written out so a rule that
+// silently joins or leaves the declaration fails here.
+var goPracticeRules = []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005", "PRAC-006", "PRAC-007", "PRAC-008"}
+
 // assertGoCoverage is TC12 for one answer: the declared ids, PRAC-004 excluded
 // with its reason, the limits, and the path-classification source.
 func assertGoCoverage(t *testing.T, c mcp.PracticesCoverage, wantSource string) {
 	t.Helper()
-	if !slices.Equal(c.Rules, []string{"PRAC-001", "PRAC-002", "PRAC-003", "PRAC-005"}) {
-		t.Errorf("coverage.rules = %v, want the four Go rules", c.Rules)
+	if !slices.Equal(c.Rules, goPracticeRules) {
+		t.Errorf("coverage.rules = %v, want the Go rules %v", c.Rules, goPracticeRules)
 	}
 	if len(c.Excluded) != 1 || c.Excluded[0].ID != "PRAC-004" || !strings.Contains(c.Excluded[0].Reason, "ADR 0056") {
 		t.Errorf("coverage.excluded = %+v, want PRAC-004 with its reason", c.Excluded)
@@ -238,7 +243,7 @@ func TestCheckPractices_MeasuredRun(t *testing.T) {
 		}
 	}
 	if resp.Counts == nil || resp.Counts.Total != 2 ||
-		resp.Counts.ByRule["PRAC-005"] != 2 || resp.Counts.ByRule["PRAC-001"] != 0 || len(resp.Counts.ByRule) != 4 ||
+		resp.Counts.ByRule["PRAC-005"] != 2 || resp.Counts.ByRule["PRAC-001"] != 0 || len(resp.Counts.ByRule) != len(goPracticeRules) ||
 		resp.Counts.BySeverity["medium"] != 1 || resp.Counts.BySeverity["info"] != 1 || len(resp.Counts.BySeverity) != 5 {
 		t.Errorf("counts = %+v, want total 2, every declared rule and every severity named", resp.Counts)
 	}
