@@ -11,12 +11,16 @@ correct version and needs no Go toolchain.
 
 ### Option A — download the release binary (recommended)
 
-> **Take `v0.3.0-alpha.2` or newer, and read this before clicking "latest".**
+> **Take `v0.3.0-alpha.3` or newer, and read this before clicking "latest".**
 > GitHub's `/releases/latest` link **hides pre-releases**, so it points at **`v0.2.10`**
 > (published 2026-12-02): a security patch on the `0.2` line with no source, rule or
 > output change relative to `v0.2.9`, built with Go `1.26.11`, which closes every
-> standard-library vulnerability named on this page — but it carries none of the `0.3`
-> work. Until `v0.2.10`, "latest" pointed at `v0.2.9`, built with Go `1.25.12`, a
+> standard-library vulnerability named on this page except the three `net/http` ones
+> closed by Go `1.26.12` (below) — but it carries none of the `0.3`
+> work, and it **ends `codefit mcp serve` on a SQL migration with an inline foreign key
+> that has no column list** (`pid INT REFERENCES p`). `v0.3.0-alpha.1` and
+> `v0.3.0-alpha.2` crash on it too; `v0.3.0-alpha.3` is the first tag that reads it as
+> a foreign key. Until `v0.2.10`, "latest" pointed at `v0.2.9`, built with Go `1.25.12`, a
 > toolchain carrying **four standard-library vulnerabilities that codefit's own code
 > calls** (`net/url`, `crypto/tls`, `encoding/asn1`, `net/http`). They are closed from
 > `v0.3.0-alpha.1` on, along with `GO-2026-5024` in `golang.org/x/sys` that shipped
@@ -30,10 +34,16 @@ correct version and needs no Go toolchain.
 > October 2026 on against Go `1.25.13`, the version `v0.3.0-alpha.1` was built with
 > (`net/http`, `crypto/tls`, `crypto/x509`, `net/textproto`). None of them has a
 > `1.25.x` fix, so `v0.3.0-alpha.1` still carries them; the release workflow builds
-> `v0.3.0-alpha.2` with Go `1.26.11`. Building `main` from a checkout with
-> `make build` gets the same fixes, on any local Go except `1.27.0`–`1.27.3` (with
-> the default `GOTOOLCHAIN=auto`, an older one fetches `go1.26.11`; see Option B for
-> why `1.27.0`–`1.27.3` are not enough).
+> `v0.3.0-alpha.2` with Go `1.26.11`.
+>
+> **`v0.3.0-alpha.3` is the first tag built with Go `1.26.12`**, which closes three
+> more standard-library vulnerabilities in `net/http` — `GO-2026-7049`,
+> `GO-2026-7051` and `GO-2026-7052` — that codefit's code reaches through its OSV.dev
+> client. `v0.2.10` and every earlier tag were built with `1.26.11` or older and
+> carry them. Building `main` from a checkout with `make build` gets the same fixes
+> on a local Go older than `1.26.12` (with the default `GOTOOLCHAIN=auto` it fetches
+> `go1.26.12`) or on `1.26.12` itself; a newer local Go builds with itself — see
+> Option B for the 1.27 line.
 >
 > `alpha` marks the phase, not the stability: it means Phase 3 is underway and `0.3.0`
 > has not closed. What ships is gated the same way every release is — build, vet, race
@@ -61,7 +71,7 @@ Verify the download against `checksums.txt` from the release —
 `sha256sum -c checksums.txt` (Linux), `shasum -a 256 -c checksums.txt` (macOS), or
 `Get-FileHash codefit_<version>_windows_amd64.zip -Algorithm SHA256` (Windows PowerShell).
 
-### Option B — `go install` (needs Go 1.26.11+)
+### Option B — `go install` (needs Go 1.26.11+, 1.26.12+ for `v0.3.0-alpha.3`)
 
 ```bash
 go install github.com/codefit-cli/codefit/cmd/codefit@latest
@@ -76,17 +86,24 @@ identical** to the release. For the tagged version, download from
 
 Which Go compiles that binary matters: its standard library goes inside it.
 `@latest` resolves to `v0.2.10` (the module proxy skips pre-release tags; before
-`v0.2.10`, it resolved to `v0.2.9`, which asked only for Go 1.25). `v0.2.10` and
-`main` both declare `go 1.26.11`, which closes the standard-library vulnerabilities
-codefit's code calls, so for `go install …@latest` your local Go behaves as it does
-for a checkout build of `main` (`make build`):
+`v0.2.10`, it resolved to `v0.2.9`, which asked only for Go 1.25). `v0.2.10`
+declares `go 1.26.11`; `main` and `v0.3.0-alpha.3` declare `go 1.26.12`, which also
+closes the three `net/http` vulnerabilities `1.26.11` still carries (`GO-2026-7049`,
+`GO-2026-7051`, `GO-2026-7052`). For `go install` your local Go treats the version
+the tag declares (written *N* here) as it does for a checkout build (`make build`):
 
-- **local Go older than 1.26.11**, default `GOTOOLCHAIN=auto`: it downloads and
-  builds with `go1.26.11`;
-- **local Go newer than 1.26.11**: it builds with itself, so on the 1.27 line it
-  must be `1.27.4` or later to be free of those vulnerabilities;
+- **local Go older than *N***, default `GOTOOLCHAIN=auto`: it downloads and
+  builds with Go *N*;
+- **local Go newer than *N***: it builds with itself, so it carries whatever that
+  version carries. On the 1.27 line, `1.27.0`–`1.27.3` still carry some of the
+  vulnerabilities closed by `1.26.11`, and which 1.27 release closes the three
+  closed by `1.26.12` was not checked;
 - **older Go with `GOTOOLCHAIN=local`**: the build is refused (`requires go >=
-  1.26.11 (running go …; GOTOOLCHAIN=local)`).
+  N (running go …; GOTOOLCHAIN=local)`).
+
+The Go version is not the only difference: `v0.2.10` still carries the SQL migration
+crash described under Option A, which `main` and `v0.3.0-alpha.3` fix. To get the fix
+with `go install`, name the tag (`…/cmd/codefit@v0.3.0-alpha.3`) instead of `@latest`.
 
 ### Verify the install
 

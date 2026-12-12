@@ -201,7 +201,7 @@ const (
 	ciBuildNoCGORun      = "        run: go build ./...\n"
 	ciGuardLastLine      = "          echo \"OK: no 'name.*' catch-all patterns in .gitignore\"\n"
 	ciPullRequest        = "  pull_request:\n    branches: [main]\n"
-	ciSetupGoTest        = "      - uses: actions/setup-go@v5\n        with:\n          go-version: \"1.26.11\"\n          cache: true\n"
+	ciSetupGoTest        = "      - uses: actions/setup-go@v5\n        with:\n          go-version: \"1.26.12\"\n          cache: true\n"
 	relVetRunLine        = "        run: go vet -tags \"$RELEASE_TAGS\" ./...\n"
 	relTestEnv           = "        env:\n          CGO_ENABLED: \"0\"\n        run: go test -count=1 -tags"
 	selfAuditCommandLine = "go test -count=1 -run TestSelfAudit ./internal/sensors/security/"
@@ -279,7 +279,7 @@ func TestLockCatchesNeutralisingEdits(t *testing.T) {
 			[]textEdit{beforeTaggedTest(releasePath, "        continue-on-error: true\n")},
 			"continue-on-error", []string{releasePath, `job "test"`, q(relTest.real)}},
 		{"M13 go-version-file instead of go-version in both release jobs",
-			[]textEdit{{path: releasePath, old: `go-version: "1.26.11"`, new: "go-version-file: go.mod", count: 2}},
+			[]textEdit{{path: releasePath, old: `go-version: "1.26.12"`, new: "go-version-file: go.mod", count: 2}},
 			"go-version", []string{releasePath, `job "test"`, "go-version-file"}},
 		{"M14 if: false on the release test job",
 			[]textEdit{jobKeyEdit(releasePath, "test", "    if: false\n")},
@@ -341,11 +341,11 @@ func TestLockCatchesNeutralisingEdits(t *testing.T) {
 			[]textEdit{{path: ciPath, old: "  push:\n    branches: [main]\n", new: "  push:\n"}},
 			"trigger", []string{ciPath, "on.push"}},
 		{"setup-go with no go-version",
-			[]textEdit{{path: ciPath, old: ciSetupGoTest, new: strings.Replace(ciSetupGoTest, "          go-version: \"1.26.11\"\n", "", 1)}},
+			[]textEdit{{path: ciPath, old: ciSetupGoTest, new: strings.Replace(ciSetupGoTest, "          go-version: \"1.26.12\"\n", "", 1)}},
 			"go-version", []string{ciPath, `job "test"`, "actions/setup-go"}},
 		{"setup-go on another Go version",
-			[]textEdit{{path: ciPath, old: ciSetupGoTest, new: strings.Replace(ciSetupGoTest, "1.26.11", "1.26.10", 1)}},
-			"go-version", []string{ciPath, `job "test"`, "1.26.10"}},
+			[]textEdit{{path: ciPath, old: ciSetupGoTest, new: strings.Replace(ciSetupGoTest, "1.26.12", "1.26.11", 1)}},
+			"go-version", []string{ciPath, `job "test"`, "1.26.11"}},
 		{"setup-go swapped for another action",
 			[]textEdit{{path: ciPath, old: ciSetupGoTest, new: strings.Replace(ciSetupGoTest, "actions/setup-go@v5", "example/setup-go@v5", 1)}},
 			"go-version", []string{ciPath, `job "test"`, "no actions/setup-go step"}},

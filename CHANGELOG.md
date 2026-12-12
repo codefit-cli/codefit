@@ -14,6 +14,51 @@ All notable changes to codefit are documented here. The format is based on
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.3.0-alpha.3] — 2026-12-11
+
+**Third tag on the `0.3` line: corrections only.** No Phase 3 slice closes here:
+`H1` (practices) is still 2 of 6 slices and `H2`/`H3` have not started, so per the
+Pre-releases rule in [VERSIONING.md](VERSIONING.md) the suffix moves and the target
+stays `0.3.0`. What this tag carries is the false-all-clears series, PRs #200 to
+#215: places where codefit answered clean, or audited a schema the migrations do not
+produce, when it should not have. `codefit-scan-all` now reports `blocked`, and an
+accepted security finding stops blocking and lowering the score in both scan tools;
+the baseline no longer hides known surface whose gap opened, nor records as seen an
+item no response named; the finding cache keys on the registered authorization
+helpers; `codefit-coverage` no longer serves Go's practices rules as checked; the SQL
+parser stops applying down migrations, and reads a `DROP` of an index, a constraint
+or a column, a name written in another case, a constraint with no name, and CRLF or
+CR line endings the way the database does, or marks the tables it cannot prove. It
+also fixes a crash: **a SQL migration with an inline foreign key that has no column
+list (`pid INT REFERENCES p`) ended `codefit mcp serve`** in `v0.2.10`,
+`v0.3.0-alpha.1` and `v0.3.0-alpha.2`; it is read as a foreign key here, and a panic
+inside a tool's handler is now answered as a tool error. It is also the first tag
+built with Go `1.26.12`, which closes three standard-library vulnerabilities in
+`net/http` (see *Security*). **Two things move on upgrade:** `.codefit.yaml` is strict,
+so a config with an undeclared key or an `ignore` section that loaded before is now
+rejected (see *Changed*), and database findings change wherever the reconstructed
+schema changes (see *Fixed*). Open defects are listed under *Known issues* at the end
+of this section.
+
+### Security
+- **Built with Go `1.26.12`: minimum Go raised `go 1.26.11` → `go 1.26.12`, closing
+  three standard-library vulnerabilities in `net/http`** — `GO-2026-7049`,
+  `GO-2026-7051` and `GO-2026-7052`, found in `go1.26.11` and fixed in `go1.26.12`.
+  codefit reaches that code only through its OSV.dev client (`http.Client.Do` in
+  `internal/core/cve/osv.go`), the only production package that imports `net/http`;
+  `govulncheck` also lists, for `GO-2026-7052`, a path from the cache's
+  `io.WriteString`, an `io.Writer` call that it cannot resolve statically. The `go`
+  line and all four workflow pins (ci test, ci lint, release, security) now name
+  `1.26.12`, and the CI lock's own test cases follow. `v0.2.10` and every earlier tag
+  were built with `go1.26.11` or older and carry these three. What a local Go does
+  with the new line is the same as with the old one, one patch later: older than
+  `1.26.12` with the default `GOTOOLCHAIN=auto`, it downloads and builds with
+  `go1.26.12`; with `GOTOOLCHAIN=local`, the build is refused (`go.mod requires go >=
+  1.26.12 (running go 1.26.11; GOTOOLCHAIN=local)`); newer, it builds with itself, and
+  which 1.27 release closes these three was not checked.
+
 ### Changed
 - **⚠️ `.codefit.yaml` is strict: a config that loaded before may now be rejected.** A key
   the format does not declare — at any depth, a misspelling, a key at the wrong nesting level,
@@ -331,6 +376,38 @@ All notable changes to codefit are documented here. The format is based on
   the helper set, as a set: order and repeated names do not change it, any other difference
   does. Entries written under the previous set are not deleted at once; they age out with the
   cache's existing cleanup. With the cache off, nothing changes.
+
+### Known issues
+
+Open defects not fixed in this tag. Each one says what a user observes and where it
+is described in full.
+
+- **GitHub's "latest" release and `go install …@latest` resolve to `v0.2.10`,
+  which carries the server crash and the three Go vulnerabilities fixed in this
+  tag.** Both skip pre-releases. In
+  `v0.2.10`, as in `v0.3.0-alpha.1` and `v0.3.0-alpha.2`, a SQL migration with an
+  inline foreign key that has no column list (`pid INT REFERENCES p`) ends `codefit
+  mcp serve`, and no tool call is answered after it (see *Fixed*). `v0.2.10` is also
+  built with Go `1.26.11`, so it carries the three `net/http` vulnerabilities this
+  tag closes (see *Security*). Take this tag
+  from the [Releases](https://github.com/codefit-cli/codefit/releases) list; see
+  [getting started](docs/guide/getting-started.md).
+- **Unchanged since `v0.3.0-alpha.2`:** Go `SEC-001` silent on a credential written
+  as a concatenation, in parentheses or through a conversion
+  ([#185](https://github.com/codefit-cli/codefit/issues/185)); `SEC-001` affirming
+  design-system `*Token` names as credentials
+  ([#186](https://github.com/codefit-cli/codefit/issues/186)); two secrets on one
+  line reported as one `SEC-001`
+  ([#187](https://github.com/codefit-cli/codefit/issues/187)). No rule, provider
+  or finding-deduplication code these depend on changed in this tag. Each is
+  described, with where its limit is declared, under the `[0.3.0-alpha.2]` *Known
+  issues*.
+- **TypeScript findings for a very large file differing between identical runs**
+  ([#188](https://github.com/codefit-cli/codefit/issues/188)) stays open. The
+  variation was not reproduced on `gotreesitter` `v0.54.0`, the parser this tag
+  ships, on the issue's two files, and a file that still reaches the parser's
+  memory budget was not measured; the measurement is the dated update under the
+  `[0.3.0-alpha.2]` *Known issues*.
 
 ## [0.2.10] — 2026-12-02
 

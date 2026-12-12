@@ -62,6 +62,31 @@ stage" — it does **not** claim `0.1.0` is done.
 
 ## Current state
 
+- **`v0.3.0-alpha.3` — the third tag on the `0.3` line, and corrections only.** It
+  closes no Phase 3 slice: what it adds since `v0.3.0-alpha.2` is the
+  false-all-clears series, PRs #200 to #215 — places where codefit answered clean,
+  or audited a schema the migrations do not produce, when it should not have — and
+  the fix for a server crash — and it is the first tag built with Go `1.26.12`,
+  which closes three `net/http` vulnerabilities (`GO-2026-7049`, `GO-2026-7051`,
+  `GO-2026-7052`) that `v0.2.10` and every earlier tag carry. Phase 3 is where
+  `v0.3.0-alpha.1` left it: `H0` and `H4` shipped, `H1` (practices) is 2 of 6 slices, `H2`/`H3` have not started, and
+  `0.3.0` does not close until `codefit-review-code` exists (H3). So, per the
+  Pre-releases rule above, the next tag on `main` is still a `v0.3.0-alpha.N`.
+
+  Two things a reader of this tag must not miss:
+
+  - **A crash is fixed here that "latest" still carries.** In `v0.2.10`,
+    `v0.3.0-alpha.1` and `v0.3.0-alpha.2`, a SQL migration with an inline foreign
+    key that has no column list (`pid INT REFERENCES p`) ends `codefit mcp serve`.
+    GitHub's "latest" release and `go install …@latest` skip pre-releases, so they
+    still resolve to `v0.2.10`.
+  - **⚠️ `.codefit.yaml` is strict**: a config that loaded before is now rejected
+    when it holds a key the format does not declare or a top-level `ignore`
+    section, with an error naming it. Database findings also change wherever the
+    reconstructed schema changes. Each change is itemized in the
+    [CHANGELOG](CHANGELOG.md) `[0.3.0-alpha.3]` section, with the open defects
+    under its *Known issues*.
+
 - **`v0.2.10` — a security PATCH, and the first tag cut from a maintenance branch
   instead of `main`.** Published 2026-12-02, it is GitHub's "latest" release, and
   `go install …@latest` resolves to it (both skip pre-releases). It lives on
