@@ -63,9 +63,9 @@ var table = []Entry{
 		// internal/mcp/scan.go's/scanall.go's surface-coverage statement, and by
 		// this package's own capability-non-empty lock, see exposure_test.go).
 		//
-		// PracticesCheck (ADR 0102): Go declares four practices rules
-		// (PRAC-001, PRAC-002, PRAC-003, PRAC-005), which codefit-check-practices
-		// runs.
+		// PracticesCheck (ADR 0102): Go declares practices rules (the list is
+		// its Capability().Practices.Declared, never retyped here), which
+		// codefit-check-practices runs.
 		Exposure: Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: true},
 	},
 	{
@@ -75,10 +75,10 @@ var table = []Entry{
 		New: func(authzHelpers []string) providers.LanguageProvider {
 			return typescript.New(typescript.WithAuthzHelpers(authzHelpers))
 		},
-		// PracticesCheck is false: TypeScript declares no practices rule yet
-		// (its AnalyzePractices is a stub), so codefit-check-practices answers
-		// measured: false for it instead of resolving it (ADR 0102).
-		Exposure: Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: false},
+		// PracticesCheck (ADR 0102, ADR 0105): TypeScript declares practices
+		// rules — hand-written checks in its provider, listed in its
+		// Capability().Practices.Declared — which codefit-check-practices runs.
+		Exposure: Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: true},
 	},
 }
 

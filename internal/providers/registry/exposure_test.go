@@ -29,9 +29,9 @@ func TestC5_ExposureSnapshot(t *testing.T) {
 		lang string
 		want registry.Exposure
 	}{
-		// PracticesCheck (ADR 0102): Go only at slice S3 of the practices
-		// dimension. TypeScript declares no practices rule yet.
-		{"typescript", registry.Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: false}},
+		// PracticesCheck (ADR 0102): Go since slice S3 of the practices
+		// dimension, TypeScript since slice S4 (ADR 0105).
+		{"typescript", registry.Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: true}},
 		{"go", registry.Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: true}},
 	}
 	for _, tc := range cases {

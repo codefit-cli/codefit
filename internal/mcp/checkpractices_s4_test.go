@@ -31,16 +31,25 @@ const synthLanguage = "synthlang"
 // practices, for the duration of the test.
 func withSyntheticEntry(t *testing.T, p providers.LanguageProvider) {
 	t.Helper()
-	if _, taken := registry.ByName(synthLanguage); taken {
-		t.Fatalf("%q is a registered language: the synthetic entry would shadow a real one", synthLanguage)
-	}
-	entry := registry.Entry{
+	withEntry(t, registry.Entry{
 		Canonical: synthLanguage,
 		New:       func([]string) providers.LanguageProvider { return p },
 		Exposure:  registry.Exposure{PracticesCheck: true},
+	})
+}
+
+// withEntry puts entry in front of the registry for codefit-check-practices,
+// by its canonical name and its aliases, for the duration of the test.
+func withEntry(t *testing.T, entry registry.Entry) {
+	t.Helper()
+	names := append([]string{entry.Canonical}, entry.Aliases...)
+	for _, n := range names {
+		if _, taken := registry.ByName(n); taken {
+			t.Fatalf("%q is a registered language: the synthetic entry would shadow a real one", n)
+		}
 	}
 	restore := mcp.SetPracticesLanguage(func(name string) (registry.Entry, bool) {
-		if name == synthLanguage {
+		if slices.Contains(names, name) {
 			return entry, true
 		}
 		return registry.ByName(name)

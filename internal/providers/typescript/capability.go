@@ -9,9 +9,12 @@ import (
 // Enumerable:true — its 9 rule IDs are the exact set loaded by
 // ruleengine.LoadFS(rules.FS, "typescript/security") (securityRules, above),
 // so Control A (capability_test.go's set-equality test) checks Declared
-// against the real loader, not a copy. Practices is Enumerable:false with an
-// empty Declared: AnalyzePractices is a stub (see typescript.go) — nothing is
-// implemented yet, so nothing is declared. Surface lists all four categories
+// against the real loader, not a copy. Practices declares the ids of the
+// hand-written checks in practiceChecks (practices.go, ADR 0105), with
+// Enumerable:false — there is no loader to enumerate (ADR 0066); the practices
+// twin of Control A (TestPracticesCheckTable_EqualsTheDeclaration) and the
+// run-time lock in codefit-check-practices ground the ids. Its Limits cite the
+// rules' limit consts by reference (practices_rules.go). Surface lists all four categories
 // this provider's surfaceQueries() run (idor, authz, overfetch, nplus1).
 // CoverageManifest is true: the provider implements CoverageManifest()
 // (coverage.go).
@@ -25,8 +28,12 @@ func (*Provider) Capability() providers.Capability {
 			Enumerable: true,
 		},
 		Practices: providers.RuleSet{
-			Declared:   nil,
+			Declared:   []string{"PRAC-003", "PRAC-014"},
 			Enumerable: false,
+			Limits: []providers.RuleLimit{
+				{ID: "PRAC-003", Limit: limitPRAC003},
+				{ID: "PRAC-014", Limit: limitPRAC014},
+			},
 		},
 		Surface: []surface.Category{
 			surface.CategoryIDOR, surface.CategoryAuthz,

@@ -179,7 +179,7 @@ checks.
   exceed the response budget the tail is withheld (`budget.withheld` says how many), while
   `counts` and `score` still cover every finding. An answer with
   `measured: false` (a `note`, a null `score`) is not a clean result: nothing was checked.
-  Languages with practice rules today: `go`.
+  Languages with practice rules today: `go`, `typescript`.
 - `codefit-coverage` `{language}` — what codefit audits deterministically, what it maps as
   surface, and what it does NOT cover. Read it before telling the human something is out
   of scope; do not assume the boundary. For `go` today: 1 of 4 surface categories mapped (authz); not mapped: idor, overfetch, nplus1 — these were never searched for, not merely absent from this scan.

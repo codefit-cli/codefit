@@ -1,5 +1,7 @@
 package scaffold
 
+import "github.com/codefit-cli/codefit/internal/providers/registry"
+
 // DBOnlyClauseForTest exposes the shared db-only fragment to the external
 // scaffold_test package.
 //
@@ -27,3 +29,12 @@ func SkippedDiscoveryDirNames() []string { return sortedKeys(discoverySkipDirs) 
 
 // RouteWalkSkippedDirNames is dirsToSkip: what countRouteHandlers prunes.
 func RouteWalkSkippedDirNames() []string { return sortedKeys(dirsToSkip) }
+
+// SetPracticesEntriesForTest replaces the registry table practicesFacts reads
+// for the duration of a test. It is how the skill's "no practice rules" branch
+// is reached with a SYNTHETIC entry — never a fake language in the real table.
+func SetPracticesEntriesForTest(t interface{ Cleanup(func()) }, entries []registry.Entry) {
+	prev := practicesEntries
+	practicesEntries = func() []registry.Entry { return entries }
+	t.Cleanup(func() { practicesEntries = prev })
+}
