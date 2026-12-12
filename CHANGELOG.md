@@ -14,7 +14,33 @@ All notable changes to codefit are documented here. The format is based on
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **`codefit-check-practices`, for Go only.** A standalone MCP tool that runs the
+  Go provider's four best-practice rules — `PRAC-001`, `PRAC-002`, `PRAC-003`,
+  `PRAC-005`, exactly as they behave on `main` — through a new practices sensor.
+  It is **not** run by `codefit-scan-all`, so the `scan-all` score is unchanged,
+  and it never blocks. Any other language answers `measured: false` ("codefit has
+  no practice rules for <language> yet"), and so does a run that audited nothing:
+  no file to check, `changed_files` naming none, `sensors.practices.enabled:
+  false`, or no file analysed. A file that does not parse is listed in
+  `parse_incomplete` and the run continues; `testdata` and generated files are
+  counted, not checked; a finding on a test or example path is `info`, classified
+  by `project.path_criticality` or, without it, by the Go provider's defaults
+  (ADR 0103). It reads `.codefit-baseline` and never writes it. The response has a
+  byte budget of its own. ADR 0102 records the new `PracticesCheck` exposure flag.
+
+### Changed
+
+- **`codefit-coverage` for Go serves `PRAC-001`, `PRAC-002`, `PRAC-003` and
+  `PRAC-005` as `deterministic`** (they were `not_covered`), each claim saying
+  it is run by `codefit-check-practices` only and not by `codefit-scan-all`.
+- **The generated skill (`codefit init`) teaches `codefit-check-practices`.** For a
+  Go project it names the four rules, says `codefit-scan-all` does not run them, and
+  explains `changed_files` and the withheld tail of the budget; for any other language
+  it says the tool answers `measured: false`. Either way it says a `measured: false`
+  answer is not a clean result. Only a Go project's skill description adds a
+  best-practice trigger.
 
 ## [0.2.11] — 2026-12-12
 

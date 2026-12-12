@@ -2643,15 +2643,35 @@ run in CI, runs them over codefit itself through the security sensor — and map
 the authorization surface of HTTP handlers. A full prose manifest like the one
 above lands when the Go provider emits one.
 
-**The Go best-practice rules are implemented and not run.** The provider
-implements `PRAC-001`, `PRAC-002`, `PRAC-003` and `PRAC-005`, but no codefit tool
-runs practices rules today: there is no practices sensor, so no scan reports
-them, and a clean scan says nothing about them. `codefit-coverage` for Go serves
-each of the four as `not_covered`, with a claim that says exactly that.
-`PRAC-004` is permanently dropped
+**The Go best-practice rules run in one tool only: `codefit-check-practices`.**
+It runs the provider's four practices rules, as they behave on `main`: `PRAC-001`
+(a call's trailing return value discarded with `_`), `PRAC-002` (`defer` inside a
+loop), `PRAC-003` (the empty interface) and `PRAC-005` (`panic` outside package
+`main`). **`codefit-scan-all` does NOT run them**: its score and
+`by_dimension.practices` do not include them, so a clean `scan-all` says nothing
+about them. `codefit-coverage` for Go serves each of the four as `deterministic`,
+with a claim that says it is run by `codefit-check-practices` only. `PRAC-004` is
+permanently dropped
 ([ADR 0056](docs/decisions/0056-a-practices-rule-affirms-only-what-it-checked-and-prac-004-is-dropped.md)).
-Running the practices rules is roadmap work
-([`docs/specs/practices-dimension.md`](docs/specs/practices-dimension.md)).
+What the tool does not do, declared:
+
+- It does not check files under `testdata` directories or files carrying the
+  generated-code header (`// Code generated … DO NOT EDIT.`); it counts both in
+  `skipped`. It does walk `.`- and `_`-prefixed directories and build-constrained
+  files, which the Go tool itself ignores.
+- A file that does not parse gets no rule: it is listed in `parse_incomplete`
+  with reason `parse_error` and its line, and the run continues.
+- A finding on a test or example path is reported at `info`, classified by
+  `project.path_criticality` when `.codefit.yaml` sets it, otherwise by the Go
+  provider's default globs (ADR 0103). `sensors.security.test_severity` does not
+  apply.
+- It reads `.codefit-baseline` (each finding `known` or `new`) and never writes
+  it; an acceptance does not apply to a practices finding.
+- Two identical lines in one file share a fingerprint, as in the security
+  sensor.
+- Every other language answers `measured: false`: codefit has no practice rules
+  for it yet ([`docs/specs/practices-dimension.md`](docs/specs/practices-dimension.md),
+  [ADR 0102](docs/decisions/0102-practices-has-its-own-exposure-flag.md)).
 
 **Hardcoded secrets (`SEC-001`) — what the Go check affirms, and what it does
 not.** It fires when an identifier whose **name** denotes a credential — matched

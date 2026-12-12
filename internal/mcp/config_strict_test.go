@@ -35,10 +35,13 @@ const misspelledKeepCfg = strictCfgHead + "sensors:\n  security:\n    test_sever
 const ignoreCfg = "version: \"1\"\nproject:\n  name: t\n  language: typescript\n" +
 	"ignore:\n  paths: [\"src/keys.ts\"]\n  findings:\n    - id: SEC-001\n      reason: \"test key\"\n"
 
-// configReadingTools are the six tools that load .codefit.yaml, with arguments
-// that reach the load. They cover all three load paths: runSecurity
+// configReadingTools are the seven tools that load .codefit.yaml, with arguments
+// that reach the load. They cover all four load paths: runSecurity
 // (scan-security, scan-endpoint, baseline-prune, baseline-record-verdict, and
-// scan-all's security pass), scan-all's own load, and scan-db's.
+// scan-all's security pass), scan-all's own load, scan-db's, and
+// check-practices'. check-practices is listed twice: for go, which it runs, and
+// for typescript, which it answers measured: false — the config loads before
+// that answer, so a broken config is a tool error either way.
 // baseline-record-verdict needs one verdict: an empty batch returns before any
 // analysis, so it reads no config.
 var configReadingTools = []struct {
@@ -52,6 +55,8 @@ var configReadingTools = []struct {
 		return map[string]any{"root": root, "language": "typescript", "file": "src/keys.ts"}
 	}},
 	{"codefit-baseline-prune", func(root string) map[string]any { return map[string]any{"root": root, "language": "typescript"} }},
+	{"codefit-check-practices", func(root string) map[string]any { return map[string]any{"root": root, "language": "go"} }},
+	{"codefit-check-practices", func(root string) map[string]any { return map[string]any{"root": root, "language": "typescript"} }},
 	{"codefit-baseline-record-verdict", func(root string) map[string]any {
 		return map[string]any{"root": root, "language": "typescript", "verdicts": []map[string]any{{
 			"surface_id": "x", "category": "authz", "file": "src/keys.ts", "line": 1,

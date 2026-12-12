@@ -18,12 +18,11 @@ import (
 	"github.com/codefit-cli/codefit/internal/providers/registry"
 )
 
-// practicesUses walks every Go file of the module (testdata, vendor and dot
-// directories skipped) and returns the files that use the AnalyzePractices
-// method — any selector `x.AnalyzePractices`, called or passed as a value —
-// split into production files and test files. Declaring the method (the
-// interface field, a provider's method) is not a use.
-func practicesUses(t *testing.T) (production, tests []string) {
+// moduleGoFiles walks every Go file of the module (testdata, vendor and dot
+// directories skipped) and returns the files for which match reports true,
+// split into production files and test files, as module-relative slash paths.
+// A file is parsed only when its bytes contain needle.
+func moduleGoFiles(t *testing.T, needle string, match func(*ast.File) bool) (production, tests []string) {
 	t.Helper()
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -52,24 +51,18 @@ func practicesUses(t *testing.T) (production, tests []string) {
 		if err != nil {
 			return err
 		}
-		if !bytes.Contains(src, []byte("AnalyzePractices")) {
+		if !bytes.Contains(src, []byte(needle)) {
 			return nil
 		}
 		f, err := parser.ParseFile(fset, path, src, 0)
 		if err != nil {
 			return err
 		}
-		used := false
-		ast.Inspect(f, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "AnalyzePractices" {
-				used = true
-			}
-			return !used
-		})
-		if !used {
+		if !match(f) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
 		if strings.HasSuffix(path, "_test.go") {
 			tests = append(tests, rel)
 		} else {
@@ -78,47 +71,116 @@ func practicesUses(t *testing.T) (production, tests []string) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("walking the module for AnalyzePractices uses: %v", err)
+		t.Fatalf("walking the module for %q: %v", needle, err)
 	}
 	return production, tests
 }
 
-// TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices is the
-// general rule behind serving Go's practices rules as not_covered: it is not a
-// Go special case, it follows from the fact that NO production path runs
-// practices rules for ANY language. While that holds, no registered provider's
-// declared practices id may be served as deterministic — neither by the derived
-// floor nor by a hand-written manifest.
+// practicesUses returns the files that use the AnalyzePractices method — any
+// selector `x.AnalyzePractices`, called or passed as a value. Declaring the
+// method (the interface field, a provider's method) is not a use.
+func practicesUses(t *testing.T) (production, tests []string) {
+	t.Helper()
+	return moduleGoFiles(t, "AnalyzePractices", func(f *ast.File) bool {
+		used := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "AnalyzePractices" {
+				used = true
+			}
+			return !used
+		})
+		return used
+	})
+}
+
+// practicesSensorPackage is the one production package allowed to call
+// AnalyzePractices: the practices sensor. Every tool that runs practices rules
+// runs them through it.
+const practicesSensorPackage = "github.com/codefit-cli/codefit/internal/sensors/practices"
+
+// practicesSensorImporters returns the files that import the practices sensor.
+func practicesSensorImporters(t *testing.T) (production, tests []string) {
+	t.Helper()
+	return moduleGoFiles(t, "internal/sensors/practices", func(f *ast.File) bool {
+		for _, imp := range f.Imports {
+			if strings.Trim(imp.Path.Value, `"`) == practicesSensorPackage {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// TestCoverage_PracticesIDsAreDeterministicExactlyWhereCheckPracticesRunsThem
+// is the rewrite, for slice S3, of the guard that kept every practices id
+// not_covered while nothing ran practices rules
+// (TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices). It
+// checks the narrower fact that holds now:
 //
-// WHEN THIS MUST CHANGE: the day a practices sensor or tool runs the rules
-// (roadmap H1, docs/specs/practices-dimension.md), a production file will use
-// AnalyzePractices and this test fails on purpose. That change must then update
-// deriveManifest to serve as deterministic exactly the practices ids that tool
-// runs, for the languages it runs them for, and rewrite this guard to check that
-// narrower fact. Deleting the guard is not the update.
-func TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices(t *testing.T) {
+//   - AnalyzePractices is called in production ONLY by the practices sensor
+//     (internal/sensors/practices);
+//   - the sensor is imported in production ONLY by the codefit-check-practices
+//     handler (internal/mcp/practices.go) — so that tool is the one runner, and
+//     codefit-scan-all does not run practices rules;
+//   - for every registered language, a declared practices id is served as
+//     deterministic exactly when that tool runs it (practicesExposed: the
+//     PracticesCheck flag and a non-empty Declared), with a claim that names the
+//     tool and says codefit-scan-all does NOT run it; otherwise it is never
+//     deterministic.
+//
+// WHEN THIS MUST CHANGE: the day scan-all runs the sensor (the DoD slice), a
+// second production importer appears and this test fails on purpose. That change
+// drops "codefit-scan-all does NOT run it" for the languages scan-all runs
+// practices for, and rewrites this guard again. Deleting it is not the update.
+func TestCoverage_PracticesIDsAreDeterministicExactlyWhereCheckPracticesRunsThem(t *testing.T) {
 	production, tests := practicesUses(t)
-	// Positive control: the walk must SEE a use when one exists. The Go
-	// provider's own tests call AnalyzePractices; a walk that finds none of them
-	// is blind, and its "no production use" would mean nothing.
+	// Positive control: the walk must SEE a use when one exists.
 	if len(tests) == 0 {
 		t.Fatal("positive control failed: the walk found no AnalyzePractices use even in tests " +
 			"(internal/providers/golang/golang_test.go calls it), so an empty production list proves nothing")
 	}
 	t.Logf("AnalyzePractices uses — production: %v; tests: %v", production, tests)
-	if len(production) > 0 {
-		t.Fatalf("a production file now uses AnalyzePractices: %v. If a tool runs practices rules, "+
-			"deriveManifest must serve the ids it runs as deterministic and this guard must be rewritten "+
-			"for that narrower fact (see this test's doc comment)", production)
+	for _, f := range production {
+		if !strings.HasPrefix(f, "internal/sensors/practices/") {
+			t.Errorf("%s calls AnalyzePractices outside the practices sensor: practices rules must run through "+
+				"internal/sensors/practices, the one place their walk, criticality and fingerprints live", f)
+		}
+	}
+	importers, importerTests := practicesSensorImporters(t)
+	if len(importerTests) == 0 {
+		t.Fatal("positive control failed: the walk found no import of the practices sensor even in tests " +
+			"(internal/mcp/scope_test.go imports it), so an empty production list proves nothing")
+	}
+	if !slices.Equal(importers, []string{"internal/mcp/practices.go"}) {
+		t.Fatalf("production importers of the practices sensor = %v, want exactly [internal/mcp/practices.go] "+
+			"(codefit-check-practices). A new runner — scan-all at the closing step — must update what "+
+			"deriveManifest says about who runs practices rules, and this guard (see its doc comment)", importers)
 	}
 
 	checked := 0
 	for _, e := range registry.All() {
 		p := e.New(nil)
-		declared := p.Capability().Practices.Declared
-		for _, d := range deriveManifest(p).Deterministic {
-			if slices.Contains(declared, d.ID) {
-				t.Errorf("%s: the derived floor serves practices rule %s as deterministic, but nothing runs practices rules", e.Canonical, d.ID)
+		rs := p.Capability().Practices
+		runs := practicesExposed(e, rs)
+		m := deriveManifest(p)
+		for _, id := range rs.Declared {
+			var det *coverage.Entry
+			for i := range m.Deterministic {
+				if m.Deterministic[i].ID == id {
+					det = &m.Deterministic[i]
+				}
+			}
+			switch {
+			case runs && det == nil:
+				t.Errorf("%s: codefit-check-practices runs %s, but the derived floor does not serve it as deterministic", e.Canonical, id)
+			case runs:
+				for _, want := range []string{"run by codefit-check-practices", "codefit-scan-all does NOT run it"} {
+					if !strings.Contains(det.Claim, want) {
+						t.Errorf("%s: %s's claim must say %q; got: %s", e.Canonical, id, want, det.Claim)
+					}
+				}
+			case det != nil:
+				t.Errorf("%s: the derived floor serves practices rule %s as deterministic, but no tool runs it", e.Canonical, id)
 			}
 		}
 		resp, err := HandleCoverage(CoverageRequest{Language: e.Canonical})
@@ -126,14 +188,17 @@ func TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices(t *testi
 			continue // not exposed: nothing is served for it
 		}
 		for _, ie := range resp.Index {
-			if slices.Contains(declared, ie.ID) && ie.Status == coverage.StatusDeterministic {
-				t.Errorf("%s: codefit-coverage serves practices rule %s as deterministic, but nothing runs practices rules", e.Canonical, ie.ID)
+			if slices.Contains(rs.Declared, ie.ID) && (ie.Status == coverage.StatusDeterministic) != runs {
+				t.Errorf("%s: codefit-coverage serves practices rule %s as %q, but codefit-check-practices runs it: %v",
+					e.Canonical, ie.ID, ie.Status, runs)
 			}
 		}
-		checked += len(declared)
+		if runs {
+			checked += len(rs.Declared)
+		}
 	}
 	if checked == 0 {
-		t.Fatal("vacuum: no registered provider declares a practices rule, so the guard checked nothing")
+		t.Fatal("vacuum: no registered language has practices rules the tool runs, so the guard checked nothing")
 	}
 }
 
@@ -154,11 +219,12 @@ func (l limitedPractices) Capability() providers.Capability {
 	return c
 }
 
-// TestDeriveManifest_NotRunPracticesRuleKeepsItsDeclaredLimit: moving a
-// practices rule to not_covered must not cut it off from its declared limit
-// (ADR 0075's placement): the claim still warns of the limit, the detail still
-// carries it, alongside the "not run" statement, and no other entry carries it.
-func TestDeriveManifest_NotRunPracticesRuleKeepsItsDeclaredLimit(t *testing.T) {
+// TestDeriveManifest_PracticesRuleKeepsItsDeclaredLimit: serving a practices
+// rule as run by codefit-check-practices must keep it welded to its declared
+// limit (ADR 0075's placement): the claim still warns of the limit, the detail
+// still carries it, alongside the statement that codefit-scan-all does not run
+// it, and no other entry carries it. (Rewrite of the not-run version.)
+func TestDeriveManifest_PracticesRuleKeepsItsDeclaredLimit(t *testing.T) {
 	entry, ok := registry.ByName("go")
 	if !ok {
 		t.Fatal("go is not registered")
@@ -166,20 +232,20 @@ func TestDeriveManifest_NotRunPracticesRuleKeepsItsDeclaredLimit(t *testing.T) {
 	m := deriveManifest(limitedPractices{entry.New(nil)})
 
 	var got *coverage.Entry
-	for i := range m.NotCovered {
-		if m.NotCovered[i].ID == "PRAC-001" {
-			got = &m.NotCovered[i]
+	for i := range m.Deterministic {
+		if m.Deterministic[i].ID == "PRAC-001" {
+			got = &m.Deterministic[i]
 		}
 	}
 	if got == nil {
-		t.Fatal("PRAC-001 is not in NotCovered")
+		t.Fatal("PRAC-001 is not in Deterministic")
 	}
-	for _, want := range []string{"DECLARED LIMIT", "NOT run"} {
+	for _, want := range []string{"DECLARED LIMIT", "codefit-scan-all does NOT run it"} {
 		if !strings.Contains(got.Claim, want) {
 			t.Errorf("PRAC-001's claim must say %q; got: %s", want, got.Claim)
 		}
 	}
-	for _, want := range []string{examplePracticesLimit, "NOT run"} {
+	for _, want := range []string{examplePracticesLimit, "codefit-scan-all does NOT run it"} {
 		if !strings.Contains(got.Detail, want) {
 			t.Errorf("PRAC-001's detail must carry %q; got: %s", want, got.Detail)
 		}

@@ -1,6 +1,6 @@
 ---
 name: codefit
-description: Audit AI-generated code for security flaws agents miss — broken authorization — and for database schema risks in a Prisma schema or SQL migrations. Use when reviewing API endpoints or route handlers, auditing a database schema, or before merging AI-written backend code.
+description: Audit AI-generated code for security flaws agents miss — broken authorization — and for database schema risks in a Prisma schema or SQL migrations, and for best-practice issues in go code. Use when reviewing API endpoints or route handlers, auditing a database schema, or before merging AI-written backend code.
 ---
 
 # codefit — audit AI-generated code
@@ -173,6 +173,13 @@ checks.
 ## Dependencies and declared limits
 - `codefit-check-cves` `{root}` — known CVEs in dependencies via OSV.dev, read from exact
   lockfile versions. `codefit-scan-all` does NOT run it; call it separately.
+- `codefit-check-practices` `{root, language, changed_files?}` — deterministic best-practice
+  rules, a separate call: `codefit-scan-all` does NOT run them. For `go` it runs
+  `PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`. Pass `changed_files` to narrow the request; when the findings
+  exceed the response budget the tail is withheld (`budget.withheld` says how many), while
+  `counts` and `score` still cover every finding. An answer with
+  `measured: false` (a `note`, a null `score`) is not a clean result: nothing was checked.
+  Languages with practice rules today: `go`.
 - `codefit-coverage` `{language}` — what codefit audits deterministically, what it maps as
   surface, and what it does NOT cover. Read it before telling the human something is out
   of scope; do not assume the boundary. For `go` today: 1 of 4 surface categories mapped (authz); not mapped: idor, overfetch, nplus1 — these were never searched for, not merely absent from this scan.

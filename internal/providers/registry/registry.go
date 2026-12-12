@@ -18,10 +18,19 @@ import (
 //   - SurfaceTools: internal/mcp/surface.go's providerFor (the
 //     codefit-surface-* tools).
 //   - InitDetect: internal/scaffold's Detect (codefit init).
+//   - PracticesCheck: internal/mcp's practices resolver (codefit-check-practices)
+//     and, once the practices dimension is wired into codefit-scan-all (its
+//     closing step), scan-all's practices section. Practices never rides on
+//     SecurityScan: a language can be scanned for security and still have no
+//     practice rule, and resolving it for practices would run a sensor with
+//     nothing to run. An entry may set it only while its provider declares at
+//     least one practices rule (Capability().Practices.Declared), which
+//     practices_exposure_test.go locks (ADR 0102).
 type Exposure struct {
-	SecurityScan bool
-	SurfaceTools bool
-	InitDetect   bool
+	SecurityScan   bool
+	SurfaceTools   bool
+	InitDetect     bool
+	PracticesCheck bool
 }
 
 // Entry is one registered language. Deliberately has NO extensions field —
@@ -53,7 +62,11 @@ var table = []Entry{
 		// declares what it does not cover (R2, checked by
 		// internal/mcp/scan.go's/scanall.go's surface-coverage statement, and by
 		// this package's own capability-non-empty lock, see exposure_test.go).
-		Exposure: Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true},
+		//
+		// PracticesCheck (ADR 0102): Go declares four practices rules
+		// (PRAC-001, PRAC-002, PRAC-003, PRAC-005), which codefit-check-practices
+		// runs.
+		Exposure: Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: true},
 	},
 	{
 		Canonical:   "typescript",
@@ -62,7 +75,10 @@ var table = []Entry{
 		New: func(authzHelpers []string) providers.LanguageProvider {
 			return typescript.New(typescript.WithAuthzHelpers(authzHelpers))
 		},
-		Exposure: Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true},
+		// PracticesCheck is false: TypeScript declares no practices rule yet
+		// (its AnalyzePractices is a stub), so codefit-check-practices answers
+		// measured: false for it instead of resolving it (ADR 0102).
+		Exposure: Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true, PracticesCheck: false},
 	},
 }
 
@@ -161,6 +177,13 @@ func ExposedForSecurity() []Entry {
 // resolves for the codefit-surface-* tools.
 func ExposedForSurfaceTools() []Entry {
 	return filterExposure(func(e Entry) bool { return e.Exposure.SurfaceTools })
+}
+
+// ExposedForPractices returns the entries whose Exposure.PracticesCheck is
+// true, in table order — the set internal/mcp resolves a provider for in
+// codefit-check-practices.
+func ExposedForPractices() []Entry {
+	return filterExposure(func(e Entry) bool { return e.Exposure.PracticesCheck })
 }
 
 func filterExposure(pred func(Entry) bool) []Entry {

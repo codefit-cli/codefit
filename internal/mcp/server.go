@@ -159,6 +159,22 @@ func NewServer() *mcpsdk.Server {
 	addTool(s, string(ToolCheckCVEs),
 		"Check the project's dependencies for known vulnerabilities via OSV.dev (free, no API key). Reads EXACT versions from lockfiles (package-lock.json) and go.mod — it does NOT resolve package.json ranges; a manifest present without its lockfile is reported as a note, never guessed. Input: {root}. Returns the vulnerable dependencies with each vulnerability's CVE/GHSA id, severity, fixed version and references.",
 		HandleCheckCVEs)
+	addTool(s, string(ToolCheckPractices),
+		"Check a project against codefit's deterministic best-practice rules. Today only Go has practice rules, four of them: "+
+			"PRAC-001 (a call's trailing return value discarded with `_`), PRAC-002 (`defer` inside a loop), PRAC-003 (the empty "+
+			"interface), PRAC-005 (`panic` outside package main); `coverage` names them, the excluded PRAC-004 with its reason, "+
+			"each rule's limits, and which source classified test paths. Input: {root, language, changed_files?}. "+
+			"`measured: false` — with `note` saying which, a null `score` and null `counts` — is NEVER a clean result: the "+
+			"language has no practice rules yet (every language but Go), there is no file with the provider's extensions under "+
+			"root or changed_files named none, `sensors.practices.enabled: false` is set in .codefit.yaml, or no file in scope "+
+			"was analysed (each failed to parse or carries the generated-code header). A file that does not parse is listed in "+
+			"`parse_incomplete` (reason `parse_error`, with its line) and the run continues; files under `testdata` and "+
+			"generated files are not checked and are counted in `skipped`. A finding on a test or example path is info. "+
+			"Practices never blocks and needs no consent, and codefit-scan-all does NOT run these rules yet. Findings come in "+
+			"the order `budget.ordering` states; a response over its byte `budget` withholds the tail and says how many "+
+			"(`budget.withheld`), while `counts` (per rule and per severity) and `score` always cover every finding. Each "+
+			"finding is marked `known` or `new` against .codefit-baseline, which this tool reads and never writes.",
+		HandleCheckPractices)
 
 	return s
 }

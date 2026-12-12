@@ -296,14 +296,18 @@ func TestScanAll_FullScan_UnchangedDimensionsAndSilentScope(t *testing.T) {
 }
 
 // R5, the deliberate asymmetry: scanning may be cheap and partial; FORGETTING
-// may not. Exactly two tools accept changed_files, and codefit-baseline-prune
-// and codefit-scan-db are not among them. The check reads the JSON schema the
-// server actually publishes — the thing an agent sees — so a field added to a
-// params struct cannot quietly appear on a tool that must not have it.
-func TestOnlyScanSecurityAndScanAllAcceptChangedFiles(t *testing.T) {
+// may not. Exactly three tools accept changed_files, and codefit-baseline-prune
+// and codefit-scan-db are not among them. codefit-check-practices is the third:
+// it reads .codefit-baseline and never writes it, so a partial check cannot
+// forget anything (docs/specs/practices-dimension.md R7). The check reads the
+// JSON schema the server actually publishes — the thing an agent sees — so a
+// field added to a params struct cannot quietly appear on a tool that must not
+// have it.
+func TestOnlyTheScanningToolsAcceptChangedFiles(t *testing.T) {
 	allowed := map[string]bool{
-		string(ToolScanSecurity): true,
-		string(ToolScanAll):      true,
+		string(ToolScanSecurity):   true,
+		string(ToolScanAll):        true,
+		string(ToolCheckPractices): true,
 	}
 	ctx := context.Background()
 	st, ct := mcpsdk.NewInMemoryTransports()

@@ -70,7 +70,8 @@ dimension runs, naming both missing inputs. `by_dimension.security` is honestly
 > on the *same* project errored `unsupported language "go"`. The capability worked and the
 > front door refused it. P0-5 closed that; the paragraphs above describe today.
 
-**What does not exist:** the review, tests, complexity and practices sensors. Phase 3 is
+**What does not exist:** the review, tests and complexity sensors; the practices sensor runs
+only for Go, through `codefit-check-practices`, and `scan-all` does not run it. Phase 3 is
 started, not half-done — see P2.
 
 ### First use on a project that is not codefit (2026-08-18)
@@ -1198,14 +1199,15 @@ an actionable review on a real PlantaLinda PR.
 | thread | what it is | state |
 |---|---|---|
 | **H0** | layer 0 (`changed_files`) + the finding cache | ✅ shipped in `v0.2.7` |
-| **H1** | the practices dimension | 🔨 2 of 6 slices — see `docs/specs/practices-dimension.md` |
+| **H1** | the practices dimension | 🔨 3 of 7 slices (S1, S2, S3) — see `docs/specs/practices-dimension.md` |
 | **H2** | tests quality + regression risk | ⬜ not started (H0 unblocked it) |
 | **H3** | code review — **the phase's close criterion** | ⬜ not started |
 | **H4** | the closing protocol — **the cycle closes** | ✅ 3 of 3 slices — see [ADR 0081](decisions/0081-agent-verdicts-persist-in-the-baseline-and-never-silence.md) |
 
-H1's remaining slices: the sensor + `codefit-check-practices` (S3), the **TypeScript** rules
-that make it a product (S4), the per-rule severity config (S5), and the mandatory close —
-wiring it into `scan-all` (DoD, per ADR 0016).
+S3 shipped the sensor and `codefit-check-practices` for **Go only**, standalone, not run by
+`scan-all`. H1's remaining slices: the Go rule set (T3: the PRAC-001/PRAC-005 refinements and
+PRAC-006/007/008), the **TypeScript** rules that make it a product (S4), the per-rule severity
+config (S5), and the mandatory close — wiring it into `scan-all` (DoD, per ADR 0016).
 
 ### H4 — CLOSED 2026-08-22. Measured 2026-08-18, and it outranked its position in this table
 

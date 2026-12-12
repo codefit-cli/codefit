@@ -5,6 +5,7 @@
 // (queries, rules, schema parsing).
 //
 // This package declares only the interface. The concrete sensors live in
-// subpackages: security and db are built (sensors/security, sensors/db); review,
-// complexity and tests arrive in later phases.
+// subpackages: security, db and practices are built (sensors/security,
+// sensors/db, sensors/practices); review, complexity and tests arrive in later
+// phases.
 package sensors
