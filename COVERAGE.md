@@ -223,6 +223,71 @@ so a blind spot is *declared and known*, never silent (PRD §10).
   were withheld and why. The DB dimension covers only what the schema states — no
   query analysis.
 
+- **Best-practice rules — run by `codefit-check-practices` only.** The TypeScript
+  practices rules (ADR 0105)
+  are hand-written checks over the provider's own syntax tree, not YAML rules, and
+  run on `.ts` and `.tsx` files. **`codefit-scan-all` does NOT run them**: its score
+  and `by_dimension.practices` do not include them, so a clean `scan-all` says
+  nothing about them. Each message states the fact its check established and, where
+  the check cannot see something (the receiver's type, a check made elsewhere, a
+  `Request`'s own signal), says so. Ids are shared with Go: one fact, one id. The
+  source of each limit is its const in `internal/providers/typescript/practices_rules.go`,
+  served in the tool's `coverage.limits` and in each entry's detail. Names
+  (`useEffect`, `fetch`, `process`) are resolved from the file's own top-level
+  imports and declarations only: a re-export through a local module, `require(…)`,
+  a dynamic `import()`, `declare global` in another file and a shadowing binding
+  inside a function are not seen.
+  - **`PRAC-003` — `any` in a type position (`info`).** [id: PRAC-003] Every
+    written `any`: annotations, rest parameters, returns, properties, index
+    signatures, type arguments, array/tuple/union members, aliases, constraints and
+    defaults, `catch (e: any)`, `as any`, `satisfies any`, `<any>x`. Unlike Go's
+    `PRAC-003` it exempts no position. Not seen: an implicit `any`, `any` arriving
+    through types, the uses of an alias (it fires once, at the declaration), `.d.ts`
+    files (not walked), JSDoc and strings, `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`,
+    `Function`/`Object`/`{}`, `as unknown as T`.
+  - **`PRAC-009` — `useEffect` with no dependency array (`info`).** [id: PRAC-009]
+    A call with exactly one argument (not a spread) of `useEffect` imported from
+    `"react"` (named, aliased) or `X.useEffect` with `X` the default or namespace
+    import of `"react"`: the Effect re-runs after every commit. Not seen:
+    `useLayoutEffect`, `useInsertionEffect`, `useEffect(fn, undefined)`,
+    `useEffect(...args)`, wrapping hooks, a global `React` with no import, other
+    modules (`preact/hooks`).
+  - **`PRAC-010` — an async callback passed to `forEach` (`medium`).** [id: PRAC-010]
+    An `async` arrow or non-generator `async function` as the first argument of a
+    method named `forEach` (`?.` included). The receiver's type is not checked, so a
+    user-defined `forEach` that awaits fires too. Not seen: a callback by name, a
+    wrapped callback, computed access, `.call`, library iterators, `async function*`,
+    `.map(async …)` and floating promises.
+  - **`PRAC-011` — `fetch` with no `signal` (`low`).** [id: PRAC-011] `fetch`,
+    `globalThis.fetch` or `window.fetch`, not bound at the file's top level, with one
+    argument (not a spread, not `new Request(…)`) or with an options object literal
+    that has no spread, no computed key and no `signal` property. Not flagged,
+    because the absence of a signal is not established: options through any other
+    expression, a spread or a computed key, spread arguments. Not seen: `fetch`
+    rebound or called through `.call`/`.apply`, wrappers and clients, whether a
+    signal is ever aborted. Known noise: a `Request` passed by name is flagged (its
+    own signal is not checked, and the message says so). The message never says the
+    request cannot time out.
+  - **`PRAC-012` — `.catch` with an empty handler (`low`).** [id: PRAC-012] The only
+    argument of a method named `catch` is a function whose body is an empty block (a
+    comment-only block included). The receiver's type is not checked. Not seen:
+    expression bodies (`() => null`), a named no-op, `.then(ok, () => {})`, an empty
+    `catch {}` clause.
+  - **`PRAC-013` — JSX `key` equal to the `.map` index (`low`, `.tsx`).** [id: PRAC-013]
+    A `key={i}` where `i` is the second parameter of the nearest enclosing function,
+    that function being `.map`'s first argument (nesting and Fragments included, no
+    inner function between). The receiver's type is not checked. Known noise: a
+    variable declared inside the callback that shadows the index is not seen. Not
+    seen: keys derived from the index, `Array.from`, `.flatMap`,
+    `React.Children.map`, loops, a callback by name, `.ts` and `.jsx` files.
+  - **`PRAC-014` — `process.env.X!` (`low`).** [id: PRAC-014] A non-null assertion on
+    `process.env.NAME` or `process.env["NAME"]`, `process` global or imported from
+    `"process"`/`"node:process"`, with no other top-level `process`. A check made
+    elsewhere is not examined, so it fires on an assertion such a check makes safe.
+    Not seen: destructured reads, an alias of `process.env`, a computed index, a
+    parenthesized operand, `import.meta.env`, `Bun.env`, `Deno.env.get`,
+    `as string`, wrappers.
+
 ### Reasoning — codefit maps surface, the agent judges
 
 - **IDOR.** [id: ts.idor] Next.js App Router **route handlers AND Server Actions** (`"use
@@ -2596,6 +2661,39 @@ exists to prevent — so they get their own answer
     for the drop reason, all in one project, and 1 for another reason; the counts
     before the case rule above was added are identical, so the case rule marked
     nothing more there.
+
+- **Best-practice rules: test paths without a config.** [id: ts.practices-default-test-paths]
+  A practices finding on a test path is reported at `info`, but without
+  `project.path_criticality` in `.codefit.yaml` TypeScript classifies only
+  `**/*.test.ts(x)` and `**/*.spec.ts(x)` as test (the globs `codefit init` writes).
+  Files under `__tests__/`, `cypress/` or `__mocks__/`, and `*-spec.ts`,
+  `*.stories.tsx` and `*.cy.ts` files, keep their natural severity. Set
+  `project.path_criticality.test` to classify them.
+- **Best-practice candidates left out, with their reason.** [id: ts.practices-candidates-left-out]
+  `console.*` (ESLint's `no-console`, not in `eslint:recommended`, says Node.js uses
+  `console` for output; browser or server is not visible from one file's syntax);
+  `await` inside a loop (ESLint's `no-await-in-loop`: often correct; independence
+  of iterations is intent); a `catch` that only logs (no primary source calls it a
+  defect); the Next.js environment-variable rules (need the module graph);
+  `as unknown as T` (the handbook's sanctioned escape). Recorded as candidates, not
+  decided: `useLayoutEffect`/`useInsertionEffect` with no dependency array, and
+  `.catch(() => null)`-style expression bodies.
+- **Best-practice questions left to the agent.** [id: ts.practices-left-to-the-agent]
+  Floating promises, `.map(async …)` without `Promise.all`, `fetch` without a
+  `response.ok` check, races and missing cleanups in Effects, validation of
+  environment variables, whether a `Request` passed by name carries a signal, and
+  whether an `any` is a deliberate boundary need types, dataflow or intent. Files
+  with a JavaScript-family extension (`.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`)
+  are not read by the TypeScript provider; `codefit-check-practices` counts them in
+  `skipped.unread_related_extensions`.
+- **What `codefit-check-practices` does not walk for TypeScript.** Declaration files
+  (`.d.ts`) and files under a `.next` build directory are never opened and are
+  counted in `skipped`; files with a `// Code generated … DO NOT EDIT.` line before
+  their first token, or under a `__generated__/` directory, are opened and counted
+  but get no rule (other banners such as `@generated` are not recognised, and those
+  files are checked). A file over 1 MiB is not analysed and is listed in
+  `skipped.oversize`. A file the parser read only in part keeps its findings and is
+  listed in `parse_incomplete` with the reason and first affected line.
 
 ## Dependency CVEs (OSV.dev)
 

@@ -124,11 +124,13 @@ func practicesSensorImporters(t *testing.T) (production, tests []string) {
 //   - the sensor is imported in production ONLY by the codefit-check-practices
 //     handler (internal/mcp/practices.go) — so that tool is the one runner, and
 //     codefit-scan-all does not run practices rules;
-//   - for every registered language, a declared practices id is served as
-//     deterministic exactly when that tool runs it (practicesExposed: the
-//     PracticesCheck flag and a non-empty Declared), with a claim that names the
-//     tool and says codefit-scan-all does NOT run it; otherwise it is never
-//     deterministic.
+//   - for every registered language, codefit-coverage — what it actually
+//     serves: TypeScript's hand-written manifest, Go's derived floor — serves
+//     each declared practices id as deterministic exactly when that tool runs it
+//     (practicesExposed: the PracticesCheck flag and a non-empty Declared), with
+//     a claim that names the tool and says codefit-scan-all does NOT run it, and
+//     all of them (the count checked equals len(Declared)); otherwise it is
+//     never deterministic (rewritten for slice S4, TC39).
 //
 // WHEN THIS MUST CHANGE: the day scan-all runs the sensor (the DoD slice), a
 // second production importer appears and this test fails on purpose. That change
@@ -159,47 +161,59 @@ func TestCoverage_PracticesIDsAreDeterministicExactlyWhereCheckPracticesRunsThem
 			"deriveManifest says about who runs practices rules, and this guard (see its doc comment)", importers)
 	}
 
-	checked := 0
+	// The served half reads what codefit-coverage ACTUALLY serves for each
+	// language — a hand-written manifest (TypeScript) or the derived floor (Go)
+	// — never deriveManifest directly, which TypeScript never serves (S4, B2).
+	// Every declared id of every language the tool runs must be in the served
+	// index, deterministic, with both claim phrases; the number of ids checked
+	// per language must equal len(Declared), so a manifest that names no
+	// practices id fails rather than passing vacuously (TC39). A language the
+	// tool does not run must serve none of its declared ids as deterministic.
+	ran := 0
 	for _, e := range registry.All() {
-		p := e.New(nil)
-		rs := p.Capability().Practices
+		rs := e.New(nil).Capability().Practices
 		runs := practicesExposed(e, rs)
-		m := deriveManifest(p)
-		for _, id := range rs.Declared {
-			var det *coverage.Entry
-			for i := range m.Deterministic {
-				if m.Deterministic[i].ID == id {
-					det = &m.Deterministic[i]
-				}
-			}
-			switch {
-			case runs && det == nil:
-				t.Errorf("%s: codefit-check-practices runs %s, but the derived floor does not serve it as deterministic", e.Canonical, id)
-			case runs:
-				for _, want := range []string{"run by codefit-check-practices", "codefit-scan-all does NOT run it"} {
-					if !strings.Contains(det.Claim, want) {
-						t.Errorf("%s: %s's claim must say %q; got: %s", e.Canonical, id, want, det.Claim)
-					}
-				}
-			case det != nil:
-				t.Errorf("%s: the derived floor serves practices rule %s as deterministic, but no tool runs it", e.Canonical, id)
-			}
-		}
 		resp, err := HandleCoverage(CoverageRequest{Language: e.Canonical})
 		if err != nil {
-			continue // not exposed: nothing is served for it
+			if runs {
+				t.Errorf("%s: codefit-check-practices runs it, but codefit-coverage answers an error: %v", e.Canonical, err)
+			}
+			continue
 		}
+		served := map[string]coverage.IndexEntry{}
 		for _, ie := range resp.Index {
-			if slices.Contains(rs.Declared, ie.ID) && (ie.Status == coverage.StatusDeterministic) != runs {
-				t.Errorf("%s: codefit-coverage serves practices rule %s as %q, but codefit-check-practices runs it: %v",
-					e.Canonical, ie.ID, ie.Status, runs)
+			served[ie.ID] = ie
+		}
+		checked := 0
+		for _, id := range rs.Declared {
+			ie, ok := served[id]
+			switch {
+			case runs && !ok:
+				t.Errorf("%s: codefit-check-practices runs %s, but codefit-coverage serves no entry with that id", e.Canonical, id)
+				continue
+			case runs && ie.Status != coverage.StatusDeterministic:
+				t.Errorf("%s: codefit-check-practices runs %s, but codefit-coverage serves it as %q", e.Canonical, id, ie.Status)
+				continue
+			case runs:
+				for _, want := range []string{"run by codefit-check-practices", "codefit-scan-all does NOT run it"} {
+					if !strings.Contains(ie.Claim, want) {
+						t.Errorf("%s: %s's served claim must say %q; got: %s", e.Canonical, id, want, ie.Claim)
+					}
+				}
+				checked++
+			case ok && ie.Status == coverage.StatusDeterministic:
+				t.Errorf("%s: codefit-coverage serves practices rule %s as deterministic, but no tool runs it", e.Canonical, id)
 			}
 		}
 		if runs {
-			checked += len(rs.Declared)
+			ran++
+			if checked != len(rs.Declared) {
+				t.Errorf("%s: %d of %d declared practices ids were found served as run by codefit-check-practices",
+					e.Canonical, checked, len(rs.Declared))
+			}
 		}
 	}
-	if checked == 0 {
+	if ran == 0 {
 		t.Fatal("vacuum: no registered language has practices rules the tool runs, so the guard checked nothing")
 	}
 }
