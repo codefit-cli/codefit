@@ -41,6 +41,11 @@ type practiceCheck struct {
 // practiceChecks is the check table.
 var practiceChecks = []practiceCheck{
 	{id: "PRAC-003", nodeType: "predefined_type", check: checkExplicitAny},
+	{id: "PRAC-009", nodeType: "call_expression", check: checkUseEffectNoDeps},
+	{id: "PRAC-010", nodeType: "call_expression", check: checkAsyncForEach},
+	{id: "PRAC-011", nodeType: "call_expression", check: checkFetchNoSignal},
+	{id: "PRAC-012", nodeType: "call_expression", check: checkEmptyCatchHandler},
+	{id: "PRAC-013", nodeType: "jsx_attribute", check: checkKeyIsMapIndex},
 	{id: "PRAC-014", nodeType: "non_null_expression", check: checkEnvNonNull},
 }
 
@@ -232,6 +237,13 @@ type importBinding struct {
 type fileBindings struct {
 	imports  map[string]importBinding
 	declared map[string]bool
+}
+
+// bound reports whether the file binds name at top level, by import or by
+// declaration.
+func (b fileBindings) bound(name string) bool {
+	_, imported := b.imports[name]
+	return imported || b.declared[name]
 }
 
 // collectBindings reads the top-level statements of the file. Type-only imports

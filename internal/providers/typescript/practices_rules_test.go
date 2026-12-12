@@ -163,6 +163,11 @@ func TestPRAC014_EnvReadAssertedNonNull(t *testing.T) {
 // AnalyzePractices on its positive fixture.
 var practicesPositiveFixture = map[string]struct{ path, src string }{
 	"PRAC-003": {"a.ts", "let x: any = 1;\n"},
+	"PRAC-009": {"a.ts", "import { useEffect } from \"react\";\nuseEffect(() => {});\n"},
+	"PRAC-010": {"a.ts", "items.forEach(async (x) => {});\n"},
+	"PRAC-011": {"a.ts", "fetch(url);\n"},
+	"PRAC-012": {"a.ts", "p.catch(() => {});\n"},
+	"PRAC-013": {"a.tsx", "const l = a.map((x, i) => <li key={i} />);\n"},
 	"PRAC-014": {"a.ts", "const k = process.env.API_KEY!;\n"},
 }
 
@@ -261,4 +266,127 @@ func TestPracticesPath_RunsNoSecurityRule(t *testing.T) {
 			t.Errorf("the practices path returned a non-practices finding: %+v", f)
 		}
 	}
+}
+
+// PRAC-009: `useEffect` from "react" with no dependency array.
+func TestPRAC009_UseEffectWithNoDependencyArray(t *testing.T) {
+	msg := ruleMessage{severity: findings.SeverityInfo, title: "`useEffect` with no dependency array",
+		phrases: []string{"no dependency array", "after every commit"}}
+	const named = "import { useEffect } from \"react\";\n"
+	runPracCases(t, "PRAC-009", msg, []pracCase{
+		{name: "named import", src: named + "useEffect(() => {\n  run();\n});\n", lines: []int{2}},
+		{name: "aliased named import", src: "import { useEffect as useE } from \"react\";\nuseE(() => {});\n", lines: []int{2}},
+		{name: "default import member", src: "import React from \"react\";\nReact.useEffect(() => {});\n", lines: []int{2}},
+		{name: "namespace import member", src: "import * as React from \"react\";\nReact.useEffect(() => {});\n", lines: []int{2}},
+		{name: "comment inside, spread over lines", src: named + "useEffect(\n  /* c */ () => {\n    run();\n  },\n);\n", lines: []int{2}},
+
+		{name: "empty array", src: named + "useEffect(() => {}, []);\n", reason: "a dependency array is passed"},
+		{name: "array with deps", src: named + "useEffect(() => {}, [a]);\n", reason: "a dependency array is passed"},
+		{name: "deps variable", src: named + "useEffect(() => {}, deps);\n", reason: "a second argument is passed"},
+		{name: "explicit undefined", src: named + "useEffect(() => {}, undefined);\n", reason: "a second argument is present (declared not seen)"},
+		{name: "spread argument", src: named + "useEffect(...args);\n", reason: "a spread argument is not one known argument (declared not seen)"},
+		{name: "local useEffect, no React import", src: "function useEffect(f: () => void) {}\nuseEffect(() => {});\n", reason: "not React's hook"},
+		{name: "from preact/hooks", src: "import { useEffect } from \"preact/hooks\";\nuseEffect(() => {});\n", reason: "not the \"react\" module"},
+		{name: "useLayoutEffect", src: "import { useLayoutEffect } from \"react\";\nuseLayoutEffect(() => {});\n", reason: "not in the decided list (a recorded candidate)"},
+		{name: "type-only import", src: "import type { useEffect } from \"react\";\nuseEffect(() => {});\n", reason: "a type-only import binds no value"},
+		{name: "global React, no import", src: "React.useEffect(() => {});\n", reason: "a global React with no import is not resolved (declared)"},
+	})
+}
+
+// PRAC-010: an async callback passed to `forEach`.
+func TestPRAC010_AsyncCallbackPassedToForEach(t *testing.T) {
+	msg := ruleMessage{severity: findings.SeverityMedium, title: "async callback passed to `forEach`",
+		phrases: []string{"does not wait for the promises", "receiver's type was not checked"}}
+	runPracCases(t, "PRAC-010", msg, []pracCase{
+		{name: "async arrow", src: "items.forEach(async (x) => {\n  await save(x);\n});\n", lines: []int{1}},
+		{name: "optional chain, async function", src: "items?.forEach(async function (x) {\n  await save(x);\n});\n", lines: []int{1}},
+		{name: "comment between async and parameters", src: "items.forEach(async /* c */ (x) => {});\n", lines: []int{1}},
+		{name: "spread over lines with a comment", src: "items\n  // each\n  .forEach(\n    // cb\n    async x => {},\n  );\n", lines: []int{3}},
+
+		{name: "sync arrow", src: "items.forEach((x) => save(x));\n", reason: "the callback is not async"},
+		{name: "sync function", src: "items.forEach(function (x) { save(x); });\n", reason: "the callback is not async"},
+		{name: "for of with await", src: "async function f() {\n  for (const x of items) await save(x);\n}\n", reason: "no forEach call"},
+		{name: "Promise.all over map", src: "async function f() {\n  await Promise.all(items.map(async (x) => save(x)));\n}\n", reason: "map, not forEach"},
+		{name: "handler by name", src: "items.forEach(handler);\n", reason: "an async function passed by name needs dataflow (declared not seen)"},
+		{name: "computed access", src: "items[\"forEach\"](async (x) => {});\n", reason: "computed access is not seen (declared)"},
+		{name: "forEachAsync", src: "items.forEachAsync(async (x) => {});\n", reason: "the method is not named forEach"},
+		{name: "in a string", src: "const s = \"a.forEach(async\";\n", reason: "string content is not code"},
+		{name: "async generator", src: "items.forEach(async function* (x) {});\n", reason: "`async function*` is not seen (declared)"},
+		{name: "wrapped callback", src: "items.forEach(wrap(async (x) => {}));\n", reason: "the first argument is a call, not an async function (declared not seen)"},
+	})
+}
+
+// PRAC-011: `fetch` with no `signal`.
+func TestPRAC011_FetchWithNoSignal(t *testing.T) {
+	msg := ruleMessage{severity: findings.SeverityLow, title: "`fetch` with no AbortSignal",
+		phrases: []string{"passes no `signal`", "was not checked"}}
+	runPracCases(t, "PRAC-011", msg, []pracCase{
+		{name: "no options", src: "const r = await fetch(url);\n", lines: []int{1}},
+		{name: "options without signal", src: "const r = await fetch(url, { method: \"POST\" });\n", lines: []int{1}},
+		{name: "window.fetch", src: "const r = await window.fetch(url);\n", lines: []int{1}},
+		{name: "globalThis.fetch", src: "const r = await globalThis.fetch(url, {});\n", lines: []int{1}},
+		{name: "comment inside", src: "const r = await fetch(/* c */ url);\n", lines: []int{1}},
+		{name: "options spread over lines with a comment", src: "const r = await fetch(url, {\n  // the verb\n  method: \"POST\",\n});\n", lines: []int{1}},
+		{name: "Request passed by name", src: "const r = await fetch(req);\n", lines: []int{1}},
+
+		{name: "shorthand signal", src: "const r = await fetch(url, { signal });\n", reason: "a signal property is passed"},
+		{name: "signal from AbortSignal.timeout", src: "const r = await fetch(url, { signal: AbortSignal.timeout(5000) });\n", reason: "a signal property is passed"},
+		{name: "string key signal", src: "const r = await fetch(url, { \"signal\": s });\n", reason: "a signal property is passed"},
+		{name: "computed key", src: "const r = await fetch(url, { [\"signal\"]: s });\n", reason: "a computed key may name signal: absence not established"},
+		{name: "options variable", src: "const r = await fetch(url, opts);\n", reason: "options through a variable cannot be read"},
+		{name: "options spread", src: "const r = await fetch(url, { ...opts });\n", reason: "a spread may carry signal: absence not established"},
+		{name: "new Request inline", src: "const r = await fetch(new Request(url, { signal }));\n", reason: "a Request built inline carries its own options"},
+		{name: "spread arguments", src: "const r = await fetch(...args);\n", reason: "a spread may carry options: absence not established"},
+		{name: "node-fetch import", src: "import fetch from \"node-fetch\";\nconst r = await fetch(url);\n", reason: "the file imports its own fetch"},
+		{name: "own fetch", src: "function fetch(u: string) {}\nfetch(url);\n", reason: "the file declares its own fetch"},
+		{name: "a method named fetch", src: "obj.fetch(url);\n", reason: "not the global fetch"},
+		{name: "no arguments", src: "fetch();\n", reason: "neither the one-argument nor the two-argument form"},
+	})
+}
+
+// PRAC-012: `.catch` with an empty handler.
+func TestPRAC012_CatchWithAnEmptyHandler(t *testing.T) {
+	msg := ruleMessage{severity: findings.SeverityLow, title: "`.catch` with an empty handler",
+		phrases: []string{"caught and discarded", "receiver's type was not checked"}}
+	runPracCases(t, "PRAC-012", msg, []pracCase{
+		{name: "empty arrow", src: "p.catch(() => {});\n", lines: []int{1}},
+		{name: "unused parameter", src: "p.catch((_e) => {});\n", lines: []int{1}},
+		{name: "function expression", src: "p.catch(function () {});\n", lines: []int{1}},
+		{name: "optional chain", src: "p?.catch(() => {});\n", lines: []int{1}},
+		{name: "only a comment", src: "p.catch(() => { /* ignore */ });\n", lines: []int{1}},
+		{name: "async empty handler", src: "p.catch(async () => {});\n", lines: []int{1}},
+		{name: "spread over lines with a comment", src: "load()\n  .then(use)\n  // swallow\n  .catch(\n    /* h */ () => {\n    },\n  );\n", lines: []int{4}},
+
+		{name: "logs the error", src: "p.catch((e) => log(e));\n", reason: "the handler does something"},
+		{name: "named handler", src: "p.catch(handle);\n", reason: "a named handler is not read (declared not seen)"},
+		{name: "returns null", src: "p.catch(() => null);\n", reason: "an expression body is not an empty block (declared not seen)"},
+		{name: "then with a rejection handler", src: "p.then(ok, () => {});\n", reason: "then's second argument is not seen (declared)"},
+		{name: "try catch clause", src: "try {\n  f();\n} catch {}\n", reason: "a catch clause is ESLint no-empty's, not a .catch call"},
+		{name: "finally", src: "p.finally(() => {});\n", reason: "not catch"},
+		{name: "handler with a statement", src: "p.catch(() => {\n  count++;\n});\n", reason: "the body is not empty"},
+	})
+}
+
+// PRAC-013: JSX `key` equal to the `.map` index.
+func TestPRAC013_JSXKeyIsTheMapIndex(t *testing.T) {
+	msg := ruleMessage{severity: findings.SeverityLow, title: "JSX `key` is the `.map` index",
+		phrases: []string{"second parameter of a `.map` callback", "receiver's type was not checked"}}
+	tsx := []string{".tsx"}
+	runPracCases(t, "PRAC-013", msg, []pracCase{
+		{name: "arrow", src: "const l = a.map((x, i) => <li key={i} />);\n", lines: []int{1}, exts: tsx},
+		{name: "function expression", src: "const l = a.map(function (x, i) {\n  return <li key={i} />;\n});\n", lines: []int{2}, exts: tsx},
+		{name: "optional chain, destructured item", src: "const l = a?.map(({ id }, index) => <Row key={index} />);\n", lines: []int{1}, exts: tsx},
+		{name: "Fragment", src: "const l = a.map((x, i) => <React.Fragment key={i}><li /></React.Fragment>);\n", lines: []int{1}, exts: tsx},
+		{name: "nested element", src: "const l = a.map((x, i) => (\n  <ul>\n    <li key={i} />\n  </ul>\n));\n", lines: []int{3}, exts: tsx},
+		{name: "comment inside", src: "const l = a.map((x, i) => <li key={/* c */ i} />);\n", lines: []int{1}, exts: tsx},
+		{name: "spread over lines with comments", src: "const l = a.map(\n  // cb\n  (x, /* idx */ i) => (\n    <li\n      key={i}\n    />\n  ),\n);\n", lines: []int{5}, exts: tsx},
+
+		{name: "stable id", src: "const l = a.map((x, i) => <li key={x.id} />);\n", reason: "the key is not the index", exts: tsx},
+		{name: "first parameter", src: "const l = a.map((i) => <li key={i} />);\n", reason: "the first parameter is the element, not the index", exts: tsx},
+		{name: "inner function shadows", src: "const l = a.map((x, i) => <Row render={(y, i) => <li key={i} />} />);\n", reason: "an inner function stands between the key and the map callback", exts: tsx},
+		{name: "template literal", src: "const l = a.map((x, i) => <li key={`row-${i}`} />);\n", reason: "a key derived from the index is not seen (declared)", exts: tsx},
+		{name: "Array.from", src: "const l = Array.from(a, (x, i) => <li key={i} />);\n", reason: "not a .map call (declared not seen)", exts: tsx},
+		{name: "second argument of map", src: "const l = a.map(fn, (x, i) => <li key={i} />);\n", reason: "the callback is not map's first argument", exts: tsx},
+		{name: "ts file", src: "const l = a.map((x, i) => i);\n", reason: "a .ts file holds no JSX", exts: []string{".ts"}},
+	})
 }

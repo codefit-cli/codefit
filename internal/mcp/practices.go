@@ -157,8 +157,11 @@ const maxRenderedList = 20
 // everything but `findings` — may weigh for any language the tool runs, with
 // every capped list at its cap (R8 point 3). It is at most half the response
 // budget, so findings always have the other half. Measured with the code that
-// introduced it (ADR 0105) and locked by
-// TestPracticesFixedPart_StaysUnderItsCeilingForEveryLanguage.
+// introduced it (ADR 0105) by
+// TestPracticesFixedPart_StaysUnderItsCeilingForEveryLanguage, which locks it:
+// 15,772 bytes for Go and 18,445 bytes for TypeScript, with 25-deep lists of
+// 57-byte paths. It is set at its maximum, half the budget: a fixed part that
+// grows past it must be decided, not absorbed.
 const practicesFixedPartCeiling = 20000
 
 // practicesOrdering is the declared order findings are rendered in, and the

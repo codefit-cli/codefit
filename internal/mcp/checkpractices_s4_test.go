@@ -287,9 +287,11 @@ var fixedPartFixture = map[string]struct{ clean, broken, generated string }{
 // TC38: the fixed-part lock. For every language the tool runs, a measured
 // response with zero findings and every capped list at its cap — parse
 // failures, generated files, oversize files and unmatched paths, each 25 deep
-// with paths of a realistic length, plus one file of every kind the walk skips
-// by name — is at most practicesFixedPartCeiling bytes, and that ceiling leaves
-// at least half the response budget to findings.
+// with paths of about 57 bytes (a component four directories down), plus one
+// file of every kind the walk skips by name — is at most
+// practicesFixedPartCeiling bytes, and that ceiling leaves at least half the
+// response budget to findings. Longer paths make a longer answer: past the
+// budget, the answer says so (TestCheckPractices_FixedPartOverBudgetIsDeclared).
 func TestPracticesFixedPart_StaysUnderItsCeilingForEveryLanguage(t *testing.T) {
 	if 2*mcp.PracticesFixedPartCeiling > mcp.ResponseBudgetBytes {
 		t.Fatalf("the ceiling %d leaves findings less than half of the %d-byte budget", mcp.PracticesFixedPartCeiling, mcp.ResponseBudgetBytes)
@@ -319,13 +321,13 @@ func TestPracticesFixedPart_StaysUnderItsCeilingForEveryLanguage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			const deep = "services/billing/internal/reconciliation/handlers"
+			const deep = "src/features/billing/components"
 			changed := []string{deep + "/clean" + ext}
 			write(changed[0], fx.clean)
 			for i := range 25 {
-				broken := fmt.Sprintf("%s/partially_written_module_%02d%s", deep, i, ext)
-				gen := fmt.Sprintf("%s/generated_client_bindings_%02d%s", deep, i, ext)
-				big := fmt.Sprintf("%s/oversized_embedded_fixture_%02d%s", deep, i, ext)
+				broken := fmt.Sprintf("%s/partial_module_%02d%s", deep, i, ext)
+				gen := fmt.Sprintf("%s/generated_client_%02d%s", deep, i, ext)
+				big := fmt.Sprintf("%s/oversized_fixture_%02d%s", deep, i, ext)
 				write(broken, fx.broken)
 				write(gen, fx.generated)
 				f, err := os.Create(filepath.Join(root, filepath.FromSlash(big)))
@@ -336,7 +338,7 @@ func TestPracticesFixedPart_StaysUnderItsCeilingForEveryLanguage(t *testing.T) {
 					t.Fatal(err)
 				}
 				_ = f.Close()
-				changed = append(changed, broken, gen, big, fmt.Sprintf("%s/deleted_since_last_commit_%02d%s", deep, i, ext))
+				changed = append(changed, broken, gen, big, fmt.Sprintf("%s/deleted_component_%02d%s", deep, i, ext))
 			}
 			for _, dir := range policy.TestdataDirs {
 				write(dir+"/skipped"+ext, fx.clean)

@@ -28,10 +28,15 @@ func (*Provider) Capability() providers.Capability {
 			Enumerable: true,
 		},
 		Practices: providers.RuleSet{
-			Declared:   []string{"PRAC-003", "PRAC-014"},
+			Declared:   []string{"PRAC-003", "PRAC-009", "PRAC-010", "PRAC-011", "PRAC-012", "PRAC-013", "PRAC-014"},
 			Enumerable: false,
 			Limits: []providers.RuleLimit{
 				{ID: "PRAC-003", Limit: limitPRAC003},
+				{ID: "PRAC-009", Limit: limitPRAC009},
+				{ID: "PRAC-010", Limit: limitPRAC010},
+				{ID: "PRAC-011", Limit: limitPRAC011},
+				{ID: "PRAC-012", Limit: limitPRAC012},
+				{ID: "PRAC-013", Limit: limitPRAC013},
 				{ID: "PRAC-014", Limit: limitPRAC014},
 			},
 		},

@@ -167,7 +167,9 @@ func NewServer() *mcpsdk.Server {
 			"PRAC-007 (`http.Get`/`Head`/`Post`/`PostForm`, or those methods on `http.DefaultClient`: a request through "+
 			"the default client, whose Timeout is zero, with no context), PRAC-008 (the package-level "+
 			"`http.ListenAndServe`/`ListenAndServeTLS`: a server with no timeouts). TypeScript (.ts, .tsx): PRAC-003 (`any` "+
-			"in a type position), PRAC-014 (`process.env.X!`). "+
+			"in a type position), PRAC-009 (`useEffect` from \"react\" with no dependency array), PRAC-010 (an async "+
+			"callback passed to `.forEach`), PRAC-011 (`fetch` with no `signal` in its options), PRAC-012 (`.catch` with an "+
+			"empty handler), PRAC-013 (a JSX `key` that is the `.map` callback's index), PRAC-014 (`process.env.X!`). "+
 			"A finding states the fact its check established and, where it cannot see something (a receiver's type, a "+
 			"check made elsewhere), says so; judging it is yours. "+
 			"`coverage` names the rules, the excluded ones with their reason (Go's PRAC-004), "+

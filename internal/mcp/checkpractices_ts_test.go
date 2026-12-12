@@ -27,6 +27,11 @@ var tsRuleThroughTheTool = map[string]struct {
 	line      int
 }{
 	"PRAC-003": {"src/a.ts", "export const a = 1;\nexport let x: any;\n", findings.SeverityInfo, 2},
+	"PRAC-009": {"src/hook.ts", "import { useEffect } from \"react\";\n\nuseEffect(() => {});\n", findings.SeverityInfo, 3},
+	"PRAC-010": {"src/each.ts", "export function f(items: string[]) {\n  items.forEach(async (x) => {});\n}\n", findings.SeverityMedium, 2},
+	"PRAC-011": {"src/net.ts", "export const r = fetch(\"/api\");\n", findings.SeverityLow, 1},
+	"PRAC-012": {"src/p.ts", "export const p = load().catch(() => {});\n", findings.SeverityLow, 1},
+	"PRAC-013": {"src/list.tsx", "export const L = (a: string[]) => (\n  <ul>{a.map((x, i) => <li key={i}>{x}</li>)}</ul>\n);\n", findings.SeverityLow, 2},
 	"PRAC-014": {"src/env.ts", "export const k = process.env.API_KEY!;\n", findings.SeverityLow, 1},
 }
 
