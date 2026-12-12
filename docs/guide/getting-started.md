@@ -12,15 +12,16 @@ correct version and needs no Go toolchain.
 ### Option A — download the release binary (recommended)
 
 > **Take `v0.3.0-alpha.3` or newer, and read this before clicking "latest".**
-> GitHub's `/releases/latest` link **hides pre-releases**, so it points at **`v0.2.10`**
-> (published 2026-12-02): a security patch on the `0.2` line with no source, rule or
-> output change relative to `v0.2.9`, built with Go `1.26.11`, which closes every
-> standard-library vulnerability named on this page except the three `net/http` ones
-> closed by Go `1.26.12` (below) — but it carries none of the `0.3`
-> work, and it **ends `codefit mcp serve` on a SQL migration with an inline foreign key
-> that has no column list** (`pid INT REFERENCES p`). `v0.3.0-alpha.1` and
-> `v0.3.0-alpha.2` crash on it too; `v0.3.0-alpha.3` is the first tag that reads it as
-> a foreign key. Until `v0.2.10`, "latest" pointed at `v0.2.9`, built with Go `1.25.12`, a
+> GitHub's `/releases/latest` link **hides pre-releases**, so it points at **`v0.2.11`**
+> (published 2026-12-12), the last release of the `0.2` line, which is now closed. It
+> differs from `v0.2.10`, in what you run, by two fixes: it no longer ends `codefit mcp
+> serve` on a SQL migration with an inline foreign key that has no column list (`pid
+> INT REFERENCES p`), and it is built with Go `1.26.12`, which closes every
+> standard-library vulnerability named on this page. It carries **none of the other corrections in `v0.3.0-alpha.3`** and none
+> of the `0.3` work. `v0.2.10`, `v0.3.0-alpha.1` and `v0.3.0-alpha.2` end the server on
+> that migration; `v0.3.0-alpha.3` and `v0.2.11` read it as a foreign key. Until
+> `v0.2.11`, "latest" pointed at `v0.2.10`, built with Go `1.26.11`; until `v0.2.10`,
+> it pointed at `v0.2.9`, built with Go `1.25.12`, a
 > toolchain carrying **four standard-library vulnerabilities that codefit's own code
 > calls** (`net/url`, `crypto/tls`, `encoding/asn1`, `net/http`). They are closed from
 > `v0.3.0-alpha.1` on, along with `GO-2026-5024` in `golang.org/x/sys` that shipped
@@ -40,16 +41,20 @@ correct version and needs no Go toolchain.
 > more standard-library vulnerabilities in `net/http` — `GO-2026-7049`,
 > `GO-2026-7051` and `GO-2026-7052` — that codefit's code reaches through its OSV.dev
 > client. `v0.2.10` and every earlier tag were built with `1.26.11` or older and
-> carry them. Building `main` from a checkout with `make build` gets the same fixes
-> on a local Go older than `1.26.12` (with the default `GOTOOLCHAIN=auto` it fetches
+> carry them; `v0.2.11` is built with `1.26.12` too. Building `main` from a checkout
+> with `make build` gets the same fixes on a local Go older than `1.26.12` (with the
+> default `GOTOOLCHAIN=auto` it fetches
 > `go1.26.12`) or on `1.26.12` itself; a newer local Go builds with itself — see
 > Option B for the 1.27 line.
 >
 > `alpha` marks the phase, not the stability: it means Phase 3 is underway and `0.3.0`
-> has not closed. What ships is gated the same way every release is — build, vet, race
-> tests, lint, `govulncheck` and a four-target cross-compile — and, from
+> has not closed. What ships from `main` is gated the same way every release from
+> `main` is — build, vet, race tests, lint, `govulncheck` and a four-target
+> cross-compile — and, from
 > `v0.3.0-alpha.2` on, vet and the full test suite also run under the build tags the
 > release binary is built with, in CI and in the release workflow before it publishes.
+> `v0.2.11`, cut from the `0.2` line, had no `govulncheck` run of its own; see its
+> [CHANGELOG](../../CHANGELOG.md) entry.
 
 Grab the archive for your platform from the
 [Releases](https://github.com/codefit-cli/codefit/releases) page. This is the
@@ -71,7 +76,7 @@ Verify the download against `checksums.txt` from the release —
 `sha256sum -c checksums.txt` (Linux), `shasum -a 256 -c checksums.txt` (macOS), or
 `Get-FileHash codefit_<version>_windows_amd64.zip -Algorithm SHA256` (Windows PowerShell).
 
-### Option B — `go install` (needs Go 1.26.11+, 1.26.12+ for `v0.3.0-alpha.3`)
+### Option B — `go install` (needs Go 1.26.12+)
 
 ```bash
 go install github.com/codefit-cli/codefit/cmd/codefit@latest
@@ -85,11 +90,12 @@ identical** to the release. For the tagged version, download from
 "latest" shortcut hides pre-releases — or build from a checkout with `make build`.
 
 Which Go compiles that binary matters: its standard library goes inside it.
-`@latest` resolves to `v0.2.10` (the module proxy skips pre-release tags; before
-`v0.2.10`, it resolved to `v0.2.9`, which asked only for Go 1.25). `v0.2.10`
-declares `go 1.26.11`; `main` and `v0.3.0-alpha.3` declare `go 1.26.12`, which also
-closes the three `net/http` vulnerabilities `1.26.11` still carries (`GO-2026-7049`,
-`GO-2026-7051`, `GO-2026-7052`). For `go install` your local Go treats the version
+`@latest` resolves to `v0.2.11` (the module proxy skips pre-release tags; before
+`v0.2.11`, it resolved to `v0.2.10`, which declares `go 1.26.11`, and before
+`v0.2.10`, to `v0.2.9`, which asked only for Go 1.25). `v0.2.11`, `v0.3.0-alpha.3`
+and `main` declare `go 1.26.12`, which also closes the three `net/http`
+vulnerabilities `1.26.11` still carries (`GO-2026-7049`, `GO-2026-7051`,
+`GO-2026-7052`). For `go install` your local Go treats the version
 the tag declares (written *N* here) as it does for a checkout build (`make build`):
 
 - **local Go older than *N***, default `GOTOOLCHAIN=auto`: it downloads and
@@ -101,9 +107,10 @@ the tag declares (written *N* here) as it does for a checkout build (`make build
 - **older Go with `GOTOOLCHAIN=local`**: the build is refused (`requires go >=
   N (running go …; GOTOOLCHAIN=local)`).
 
-The Go version is not the only difference: `v0.2.10` still carries the SQL migration
-crash described under Option A, which `main` and `v0.3.0-alpha.3` fix. To get the fix
-with `go install`, name the tag (`…/cmd/codefit@v0.3.0-alpha.3`) instead of `@latest`.
+`@latest` (`v0.2.11`) has the fix for the SQL migration crash described under
+Option A, but none of the other corrections in `v0.3.0-alpha.3` and none of the `0.3`
+work. To get those with `go install`, name the tag (`…/cmd/codefit@v0.3.0-alpha.3`)
+instead of `@latest`.
 
 ### Verify the install
 
