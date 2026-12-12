@@ -244,15 +244,27 @@ func errorLine(err error) int {
 	return 0
 }
 
+// ClassificationSource names the source that classifies paths for cfg (R2
+// point 1) without running the sensor, so a caller can state it even when
+// nothing runs: ClassifiedByConfig when cfg sets any path_criticality glob,
+// ClassifiedByProviderDefaults otherwise (no config file included). It is the
+// one decision classifierFor applies, so the two cannot disagree.
+func ClassificationSource(cfg *config.Config) string {
+	if cfg != nil {
+		pc := cfg.Project.PathCriticality
+		if len(pc.Production)+len(pc.Test)+len(pc.Example) > 0 {
+			return ClassifiedByConfig
+		}
+	}
+	return ClassifiedByProviderDefaults
+}
+
 // classifierFor returns the config whose globs classify paths, and which source
 // they came from (R2 point 1). A config that sets any path_criticality glob wins
 // whole; otherwise the provider's defaults apply, config file or not.
 func classifierFor(cfg *config.Config, p providers.LanguageProvider) (*config.Config, string) {
-	if cfg != nil {
-		pc := cfg.Project.PathCriticality
-		if len(pc.Production)+len(pc.Test)+len(pc.Example) > 0 {
-			return cfg, ClassifiedByConfig
-		}
+	if ClassificationSource(cfg) == ClassifiedByConfig {
+		return cfg, ClassifiedByConfig
 	}
 	return &config.Config{Project: config.Project{PathCriticality: p.DefaultPathCriticality()}}, ClassifiedByProviderDefaults
 }

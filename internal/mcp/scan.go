@@ -14,6 +14,7 @@ import (
 	"github.com/codefit-cli/codefit/internal/core/scoring"
 	"github.com/codefit-cli/codefit/internal/core/surface"
 	"github.com/codefit-cli/codefit/internal/providers"
+	"github.com/codefit-cli/codefit/internal/providers/registry"
 	"github.com/codefit-cli/codefit/internal/sensors/security"
 )
 
@@ -402,21 +403,44 @@ func notRunEntry(id, family, language string, rs providers.RuleSet) coverage.Ent
 	return e
 }
 
-// deriveManifest serves declared PRACTICES rules as not_covered, never as
-// deterministic. Declared says what the provider implements (ADR 0064), not
-// what codefit runs: the practices sensor (internal/sensors/practices) is the
-// only production caller of AnalyzePractices, and no tool runs that sensor, so a
-// practices rule is never checked by any scan. Serving it as deterministic told an agent a clean
-// scan had checked it. This holds for every provider, not only Go, and stops
-// holding only by a deliberate change when a practices tool exists — pinned by
-// TestCoverage_NoPracticesIDIsDeterministicWhileNothingRunsPractices.
+// checkOnlyEntry builds the entry of a practices rule codefit-check-practices
+// runs and codefit-scan-all does not (slice S3, R7 point 9). It is ruleEntry's
+// entry with that statement appended to the claim and, when the rule carries a
+// declared limit, to the detail too, so neither view can be read as "a clean
+// scan-all checked this".
+func checkOnlyEntry(id, family string, rs providers.RuleSet) coverage.Entry {
+	e := ruleEntry(id, family, rs)
+	runBy := " — run by codefit-check-practices only; codefit-scan-all does NOT run it yet, so a clean scan-all " +
+		"says nothing about it"
+	e.Claim += runBy
+	if e.Detail != "" {
+		e.Detail += runBy
+	}
+	return e
+}
+
+// deriveManifest serves a declared PRACTICES rule by who runs it. Declared says
+// what the provider implements (ADR 0064), not what codefit runs. For a
+// language codefit-check-practices runs (practicesExposed: the registry's
+// PracticesCheck flag and a non-empty Declared — Go since slice S3) each id is
+// deterministic, with a claim naming that tool and saying codefit-scan-all does
+// NOT run it. For any other language a declared id stays not_covered with the
+// "not run" statement: nothing runs it. Pinned by
+// TestCoverage_PracticesIDsAreDeterministicExactlyWhereCheckPracticesRunsThem.
 func deriveManifest(p providers.LanguageProvider) coverage.Manifest {
 	cap := p.Capability()
 	cs := surface.DeriveCoverage(cap.Surface)
 
-	det := make([]coverage.Entry, 0, len(cap.Security.Declared))
+	det := make([]coverage.Entry, 0, len(cap.Security.Declared)+len(cap.Practices.Declared))
 	for _, id := range cap.Security.Declared {
 		det = append(det, ruleEntry(id, "security", cap.Security))
+	}
+	entry, registered := registry.ByName(p.Language())
+	practicesRun := registered && practicesExposed(entry, cap.Practices)
+	if practicesRun {
+		for _, id := range cap.Practices.Declared {
+			det = append(det, checkOnlyEntry(id, "practices", cap.Practices))
+		}
 	}
 
 	reasoning := make([]coverage.Entry, 0, len(cs.Mapped))
@@ -431,8 +455,10 @@ func deriveManifest(p providers.LanguageProvider) coverage.Manifest {
 
 	notCovered := make([]coverage.Entry, 0,
 		len(cap.Practices.Declared)+len(cs.NotMapped)+len(cap.Security.Excluded)+len(cap.Practices.Excluded))
-	for _, id := range cap.Practices.Declared {
-		notCovered = append(notCovered, notRunEntry(id, "practices", p.Language(), cap.Practices))
+	if !practicesRun {
+		for _, id := range cap.Practices.Declared {
+			notCovered = append(notCovered, notRunEntry(id, "practices", p.Language(), cap.Practices))
+		}
 	}
 	for _, c := range cs.NotMapped {
 		notCovered = append(notCovered, coverage.Entry{

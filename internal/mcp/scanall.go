@@ -1126,10 +1126,12 @@ func HandleScanEndpoint(req ScanEndpointRequest) (ScanEndpointResponse, error) {
 // entries the registry EXPOSES for security scanning (Entry.Exposure.
 // SecurityScan) — the MCP adapter is the single CONSUMER of the registry
 // here, never the single source of the mapping itself (that is
-// internal/providers/registry, D2/D4). A registered-but-unexposed language
-// (go today) resolves nil here exactly as an unregistered one would; the
-// registry's Exposure field is what makes that gap deliberate, not an
-// omission. The project's registered authz helpers (from the baseline) are
+// internal/providers/registry, D2/D4). A registered language whose entry
+// does not set SecurityScan resolves nil here exactly as an unregistered one
+// would; the registry's Exposure field is what makes that gap deliberate, not
+// an omission. (Every registered language sets it today. Practices never
+// resolves here: codefit-check-practices reads its own flag, PracticesCheck —
+// see practicesExposed, ADR 0102.) The project's registered authz helpers (from the baseline) are
 // passed to the provider so surface recognition reflects per-project
 // knowledge (ADR 0013).
 func providerForLanguage(lang string, authzHelpers []string) providers.LanguageProvider {

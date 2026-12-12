@@ -365,3 +365,34 @@ func TestRun_MissingRootIsAnError(t *testing.T) {
 		t.Fatal("auditing a root that does not exist must fail, not answer clean")
 	}
 }
+
+// ClassificationSource names the source without running the sensor, and agrees
+// with what a run reports for the same config — the tool states it even when
+// nothing runs (R7 point 4).
+func TestClassificationSource_AgreesWithTheRun(t *testing.T) {
+	cases := map[string]struct {
+		yaml string
+		want string
+	}{
+		"no config":                {"", practices.ClassifiedByProviderDefaults},
+		"config without globs":     {"version: \"1\"\nproject:\n  name: t\n  language: go\n", practices.ClassifiedByProviderDefaults},
+		"config with a test glob":  {"version: \"1\"\nproject:\n  name: t\n  language: go\n  path_criticality:\n    test: [\"x/**\"]\n", practices.ClassifiedByConfig},
+		"config with example only": {"version: \"1\"\nproject:\n  name: t\n  language: go\n  path_criticality:\n    example: [\"ex/**\"]\n", practices.ClassifiedByConfig},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, "lib/lib.go", libPanic)
+			var cfg *config.Config
+			if c.yaml != "" {
+				cfg = loadConfig(t, root, c.yaml)
+			}
+			if got := practices.ClassificationSource(cfg); got != c.want {
+				t.Errorf("ClassificationSource = %q, want %q", got, c.want)
+			}
+			if res := audit(t, root, cfg, scope.Scope{}); res.Classification != c.want {
+				t.Errorf("the run reported %q, want %q", res.Classification, c.want)
+			}
+		})
+	}
+}
