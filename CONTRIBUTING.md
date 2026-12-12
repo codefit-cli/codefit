@@ -6,14 +6,16 @@ new language.
 
 ## Development setup
 
-Requirements: **at least Go 1.26.11**, set by the `go 1.26.11` line in `go.mod`; it
+Requirements: **at least Go 1.26.12**, set by the `go 1.26.12` line in `go.mod`; it
 closes standard-library vulnerabilities codefit's code calls (see the CHANGELOG
-`[0.2.10]` entry). With the default `GOTOOLCHAIN=auto`, an older local Go downloads
-`go1.26.11` through the Go module proxy and builds with it; with `GOTOOLCHAIN=local`
-the build is refused (`go.mod requires go >= 1.26.11 (running go 1.25.13;
-GOTOOLCHAIN=local)`). A newer Go builds with itself: on the 1.27 line use `1.27.4` or
-later, since `1.27.0`–`1.27.3` still carry some of those vulnerabilities. CI and the
-release build pin `1.26.11`. Docker is optional (only the complexity sensor needs
+`[0.2.10]` entry) plus the `net/http` advisories GO-2026-7049, GO-2026-7051 and
+GO-2026-7052, fixed in `go1.26.12`. With the default `GOTOOLCHAIN=auto`, an older local
+Go downloads `go1.26.12` through the Go module proxy and builds with it; with
+`GOTOOLCHAIN=local` the build is refused (`go.mod requires go >= 1.26.12 (running go
+1.26.11; GOTOOLCHAIN=local)`). A newer Go builds with itself: on the 1.27 line use
+`1.27.4` or later, since `1.27.0`–`1.27.3` still carry some of the `[0.2.10]`
+vulnerabilities; which 1.27 release fixes the three `go1.26.12` advisories was not
+checked. CI and the release build pin `1.26.12`. Docker is optional (only the complexity sensor needs
 it). No C toolchain is required — codefit builds with
 `CGO_ENABLED=0`.
 
