@@ -25,7 +25,6 @@ var deliberatelyNotInSkill = map[string]string{
 	"codefit-surface-nplus1":    "low-level {files:[{path,content}]} entry point; the skill drives scan-all/scan-endpoint",
 	"codefit-surface-overfetch": "low-level {files:[{path,content}]} entry point; the skill drives scan-all/scan-endpoint",
 	"codefit-confirm-surface":   "low-level, root-less, non-persisting entry point (stateless, no project identity) — the skill drives codefit-baseline-record-verdict, which persists across audits, instead",
-	"codefit-check-practices":   "standalone, Go-only practices check at slice S3, not run by codefit-scan-all; teaching it means regenerating the committed .claude/skills/codefit/SKILL.md that TestCommittedSkillMatchesRenderedSkill locks to the rendered skill, a separate change — its own description already names the four Go rules and every measured: false case",
 }
 
 // registeredTools returns the tool names the MCP server actually exposes, read

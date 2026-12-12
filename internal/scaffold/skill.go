@@ -73,7 +73,7 @@ func hasCategory(declared []surface.Category, want surface.Category) bool {
 // or carry a declared reason for staying out.
 var skillTemplate = template.Must(template.New("skill").Parse(`---
 name: ` + SkillName + `
-description: Audit AI-generated code for security flaws agents miss{{if .SurfaceClause}} — {{.SurfaceClause}} —{{end}} and for database schema risks in a Prisma schema or SQL migrations. Use when reviewing API endpoints or route handlers, auditing a database schema, or before merging AI-written backend code.
+description: Audit AI-generated code for security flaws agents miss{{if .SurfaceClause}} — {{.SurfaceClause}} —{{end}} and for database schema risks in a Prisma schema or SQL migrations{{if .PracticesRules}}, and for best-practice issues in {{.Language}} code{{end}}. Use when reviewing API endpoints or route handlers, auditing a database schema, or before merging AI-written backend code.
 ---
 
 # codefit — audit AI-generated code
@@ -251,6 +251,14 @@ means codefit could not prove one, never that it did not look.
 ## Dependencies and declared limits
 - ` + "`codefit-check-cves`" + ` ` + "`{root}`" + ` — known CVEs in dependencies via OSV.dev, read from exact
   lockfile versions. ` + "`codefit-scan-all`" + ` does NOT run it; call it separately.
+- ` + "`codefit-check-practices`" + ` ` + "`{root, language, changed_files?}`" + ` — deterministic best-practice
+  rules, a separate call: ` + "`codefit-scan-all`" + ` does NOT run them.{{if .PracticesRules}} For ` + "`{{.Language}}`" + ` it runs
+  {{.PracticesRules}}. Pass ` + "`changed_files`" + ` to narrow the request; when the findings
+  exceed the response budget the tail is withheld (` + "`budget.withheld`" + ` says how many), while
+  ` + "`counts`" + ` and ` + "`score`" + ` still cover every finding.{{else}}
+  codefit has no practice rules for ` + "`{{.Language}}`" + ` yet, so it answers ` + "`measured: false`" + ` with a note.{{end}} An answer with
+  ` + "`measured: false`" + ` (a ` + "`note`" + `, a null ` + "`score`" + `) is not a clean result: nothing was checked.
+  Languages with practice rules today: {{.PracticesLanguages}}.
 - ` + "`codefit-coverage`" + ` ` + "`{language}`" + ` — what codefit audits deterministically, what it maps as
   surface, and what it does NOT cover. Read it before telling the human something is out
   of scope; do not assume the boundary. For ` + "`{{.Language}}`" + ` today: {{.SurfaceReach}}
@@ -471,6 +479,40 @@ func firstSchemaPath(info ProjectInfo) string {
 	return filepath.ToSlash(info.SchemaPaths[0])
 }
 
+// practicesFacts derives what the skill says about codefit-check-practices from
+// the registry: the rule ids it runs for language (empty when its entry does not
+// set PracticesCheck or its provider declares no practices rule — the same two
+// facts the tool's resolver reads), and the languages it runs rules for.
+func practicesFacts(language string) (rules, languages string) {
+	runs := func(e registry.Entry) []string {
+		declared := e.New(nil).Capability().Practices.Declared
+		if !e.Exposure.PracticesCheck || len(declared) == 0 {
+			return nil
+		}
+		return declared
+	}
+	quote := func(xs []string) string {
+		q := make([]string, len(xs))
+		for i, x := range xs {
+			q[i] = "`" + x + "`"
+		}
+		return strings.Join(q, ", ")
+	}
+	if e, ok := registry.ByName(language); ok {
+		rules = quote(runs(e))
+	}
+	var langs []string
+	for _, e := range registry.All() {
+		if len(runs(e)) > 0 {
+			langs = append(langs, e.Canonical)
+		}
+	}
+	if len(langs) == 0 {
+		return rules, "none"
+	}
+	return rules, quote(langs)
+}
+
 func RenderSkill(info ProjectInfo) ([]byte, error) {
 	var declared []surface.Category
 	if e, ok := registry.ByName(info.Language); ok {
@@ -497,6 +539,13 @@ func RenderSkill(info ProjectInfo) ([]byte, error) {
 		// one. They gate BODY prose only — never the frontmatter description.
 		HasSchemaPaths bool
 		SchemaPath     string
+		// PracticesRules names, from the provider's Capability, the practices
+		// rules codefit-check-practices runs for this language — empty when it
+		// runs none, which also keeps the best-practice trigger out of the
+		// description. PracticesLanguages lists every language it runs rules
+		// for. Both are derived from the registry, never typed here.
+		PracticesRules     string
+		PracticesLanguages string
 	}{
 		Language:       info.Language,
 		Detected:       info.Detected(),
@@ -507,6 +556,7 @@ func RenderSkill(info ProjectInfo) ([]byte, error) {
 		HasSchemaPaths: len(info.SchemaPaths) > 0,
 		SchemaPath:     firstSchemaPath(info),
 	}
+	data.PracticesRules, data.PracticesLanguages = practicesFacts(info.Language)
 	var buf bytes.Buffer
 	if err := skillTemplate.Execute(&buf, data); err != nil {
 		return nil, fmt.Errorf("rendering skill: %w", err)

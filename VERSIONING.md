@@ -263,9 +263,10 @@ stage" — it does **not** claim `0.1.0` is done.
   and fixed live defects in already-released code — defensible under the PATCH rule, and it
   is history now, not a precedent. From **H1 onward the work is new capability**, so it goes
   on `0.3.0-alpha.N`. What is on `main` and unreleased today: `practices` is a weighted
-  dimension in `scoring.DefaultWeights()` (5 points, funded by `complexity`; ADR 0055) — and
-  **that is all of it**. There is still no practices sensor, no practices rule and no
-  `codefit-check-practices` tool, so `by_dimension.practices` is `null` on every response.
+  dimension in `scoring.DefaultWeights()` (5 points, funded by `complexity`; ADR 0055), and
+  the practices sensor with the standalone `codefit-check-practices` tool runs four Go
+  rules (`PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`) for Go only. `codefit-scan-all`
+  does not run it, so `by_dimension.practices` is still `null` on every response.
   The MINOR ↔ phase table gains its `0.3.0` row only when Phase 3 is **complete and usable
   end-to-end from `main`** — review, practices, tests and regression risk, not one of them.
   See the [CHANGELOG](CHANGELOG.md) `[Unreleased]` section for the itemized list.

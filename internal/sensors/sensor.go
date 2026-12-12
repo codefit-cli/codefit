@@ -9,7 +9,7 @@ import (
 // one [findings.Dimension] and is driven by the orchestrator with a shared
 // [auditctx.AuditContext].
 //
-// Implemented today by the security and db sensors.
+// Implemented today by the security, db and practices sensors.
 type Sensor interface {
 	// Name is the sensor's stable identifier (e.g. "security").
 	Name() string

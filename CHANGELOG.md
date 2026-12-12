@@ -35,7 +35,12 @@ All notable changes to codefit are documented here. The format is based on
 - **`codefit-coverage` for Go serves `PRAC-001`, `PRAC-002`, `PRAC-003` and
   `PRAC-005` as `deterministic`** (they were `not_covered`), each claim saying
   it is run by `codefit-check-practices` only and not by `codefit-scan-all`.
-- The generated skill does not name `codefit-check-practices` yet.
+- **The generated skill (`codefit init`) teaches `codefit-check-practices`.** For a
+  Go project it names the four rules, says `codefit-scan-all` does not run them, and
+  explains `changed_files` and the withheld tail of the budget; for any other language
+  it says the tool answers `measured: false`. Either way it says a `measured: false`
+  answer is not a clean result. Only a Go project's skill description adds a
+  best-practice trigger.
 
 ## [0.2.11] — 2026-12-12
 
