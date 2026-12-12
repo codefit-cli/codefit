@@ -837,7 +837,7 @@ It is a JSON contract change for every consumer of `codefit-scan-db`, so it gets
 rather than riding on an unrelated change. The issue holds the reproduction and the expected
 shape; this entry only orders it.
 
-### P0-16 — CLOSED, in part (`release-v0.3.0-alpha.2`) — the published binary was built in a shape CI never tested — remaining half: the release test job is unexercised until the first tag ("latest" moved off `v0.2.9` with `v0.2.10`)
+### P0-16 — CLOSED (`release-v0.3.0-alpha.2`; the remaining half done by 2026-12-12) — the published binary was built in a shape CI never tested
 
 **The debt, which no document recorded until now.** `.github/workflows/release.yml` ran only
 `goreleaser release --clean` on a tag push: no vet, no tests. goreleaser builds `./cmd/codefit`
@@ -863,12 +863,15 @@ through that env, or when the publishing job stops needing the test job.
 
 **What remains.**
 
-1. **The release test job is first exercised by the next tag push.** A workflow that runs only on
-   a tag cannot run on a PR; until a tag runs it, its only evidence is the lock test and a YAML
-   parse. Check the first tagged run's test job before trusting it.
-2. **Done: GitHub "latest" and `go install …@latest` resolve to `v0.2.10`** (published
-   2026-12-02), the Go bump alone on `release/v0.2.x`, a branch from `v0.2.9`; see the
-   CHANGELOG `[0.2.10]` entry. Until then they resolved to `v0.2.9`, built with Go `1.25.12`;
+1. **Done: the release test job has run on a tag.** A workflow that runs only on a tag cannot run
+   on a PR, so until a tag ran it, its only evidence was the lock test and a YAML parse. It ran on
+   the `v0.3.0-alpha.2` push itself (release run 46353066691, 2026-11-30) and again on
+   `v0.3.0-alpha.3` (release run 48933742785, 2026-12-12); both times the test job passed before
+   the goreleaser job started.
+2. **Done: GitHub "latest" and `go install …@latest` resolve to `v0.2.11`** (published
+   2026-12-12), the last release of the `0.2` line, cut from `release/v0.2.x`; see the
+   CHANGELOG `[0.2.11]` entry. Before it they resolved to `v0.2.10` (published 2026-12-02,
+   built with Go `1.26.11`), and before that to `v0.2.9`, built with Go `1.25.12`;
    pre-releases do not move either pointer.
 
 ### P0-17 — CLOSED (`false-all-clears`, S1 and S2) — `codefit-scan-all` never carried the `blocked` its own description told agents to read, and accepting a critical did not unblock it in either tool
@@ -1292,7 +1295,9 @@ counts it. What remains open in P2 is H1, H2 and H3, and the phase's close crite
 still H3 (`codefit-review-code` on a real PR).
 
 Version line: Phase 3 targets `0.3.0`; work toward it tags `v0.3.0-alpha.N` (see
-`VERSIONING.md`).
+`VERSIONING.md`). The newest such tag is `v0.3.0-alpha.3` (2026-12-12). The `0.2` line closed
+with `v0.2.11` (2026-12-12), which adds to `v0.2.10` only the server-crash fix, a release test
+job and Go `1.26.12`; from here on, work and tags happen only on `main`.
 
 ---
 

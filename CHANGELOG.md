@@ -16,7 +16,70 @@ All notable changes to codefit are documented here. The format is based on
 
 Nothing yet.
 
-## [0.3.0-alpha.3] — 2026-12-11
+## [0.2.11] — 2026-12-12
+
+**The last release of the `0.2` line, which is now closed: from here on, work and
+tags happen only on `main`.** Like `v0.2.10`, it is **cut from the `release/v0.2.x`
+maintenance branch and not part of `main`'s history**: the tagged commit (`baa52f5`,
+the squash of PR #217) is not an ancestor of `main`, and this entry records the
+release, not a change to `main`. Relative to `v0.2.10` it carries three things and
+nothing else: the fix for the server crash on an inline foreign key with no column
+list (see *Fixed*), a test job in front of the release build (see *Changed*), and
+Go `1.26.12` (see *Security*). **The other corrections listed under
+`[0.3.0-alpha.3]` below were not ported to this line**, and whether each of those
+defects is present on `0.2.x` was not checked one by one. It is GitHub's "latest"
+release, and `go install …@latest` resolves to it. The CHANGELOG at the tag stops at
+`[0.2.10]`; this entry is the only record of `v0.2.11`.
+
+### Security
+- **Built with Go `1.26.12`: minimum Go raised `go 1.26.11` → `go 1.26.12`**, closing
+  the three standard-library vulnerabilities in `net/http` that `[0.3.0-alpha.3]`
+  closes on `main`: `GO-2026-7049`, `GO-2026-7051` and `GO-2026-7052`, found in
+  `go1.26.11` and fixed in `go1.26.12`. `go.sum` is unchanged; the line's CI and
+  release workflows pin `1.26.12`. Building `v0.2.11` from source behaves as for
+  `v0.2.10`, one patch later: an older local Go with the default `GOTOOLCHAIN=auto`
+  downloads and builds with `go1.26.12`; with `GOTOOLCHAIN=local` the build is refused
+  (`go.mod requires go >= 1.26.12`); a newer Go builds with itself, and which 1.27
+  release closes these three was not checked.
+
+  **`govulncheck` was not run on this line for this release.** No workflow on
+  `release/v0.2.x` runs it on a pull request: the line's `security` workflow runs only
+  on a schedule or by hand, and still pins Go `1.25.12`. The advisory list comes from
+  `govulncheck`'s run on `main`.
+
+### Changed
+- **A red suite on the tagged commit publishes nothing.** The line's release workflow
+  ran `goreleaser` on any `v*.*.*` tag with no test in front of it. A `test` job now
+  vets and tests the tagged commit under the build tags the release binary is built
+  with, and the `goreleaser` job needs it, as on `main` since `v0.3.0-alpha.2`.
+  `main`'s lock tests for that workflow (`internal/release`) were not ported, so on
+  this line the tag list is kept in sync with `.goreleaser.yaml` and the `Makefile` by
+  hand.
+
+### Fixed
+- **A SQL migration with an inline foreign key that has no column list no longer ends
+  `codefit mcp serve`.** In `v0.2.10`, as in `v0.3.0-alpha.1` and `v0.3.0-alpha.2`, a
+  column written `pid INT REFERENCES p` made the SQL parser panic (`slice bounds out of
+  range [:-1]`); nothing recovered it, so the server exited and no tool call was
+  answered after it. The same panic happened even with a column list when the quoted
+  referenced name holds a hyphen, a space or a non-ASCII letter. Both are now read the
+  way the table-level `FOREIGN KEY (pid) REFERENCES p` already was: a foreign key with
+  no referenced column. The tests pin it under PostgreSQL, MySQL and SQL Server, where
+  each dialect's grammar has the form, in `CREATE TABLE` and in `ALTER TABLE … ADD
+  [COLUMN]`, and keep `REFERENCES p (id)` and `REFERENCES p(id)` reading as `pid` →
+  `p.id`. A quoted referenced name holding one of those characters is still read only
+  up to it, as the table-level form already was and as on `main`.
+- **A panic inside a tool's handler is answered as a tool error, and the server keeps
+  answering.** Every tool is registered through one recovery point: a Go panic while a
+  handler runs answers that call with an error (`isError: true`, no structured
+  content) that names the tool and says the call audited nothing, so it is neither a
+  clean result nor a reason to unblock; the next call is answered. The stack goes to
+  the log on stderr, not into the answer. A fatal runtime error (stack exhaustion, out
+  of memory, concurrent map writes) and a panic in the MCP SDK's own code after the
+  handler returns are not caught and still end the server. The message has the same
+  shape as on `main`.
+
+## [0.3.0-alpha.3] — 2026-12-12
 
 **Third tag on the `0.3` line: corrections only.** No Phase 3 slice closes here:
 `H1` (practices) is still 2 of 6 slices and `H2`/`H3` have not started, so per the
@@ -50,8 +113,8 @@ of this section.
   `internal/core/cve/osv.go`), the only production package that imports `net/http`;
   `govulncheck` also lists, for `GO-2026-7052`, a path from the cache's
   `io.WriteString`, an `io.Writer` call that it cannot resolve statically. The `go`
-  line and all four workflow pins (ci test, ci lint, release, security) now name
-  `1.26.12`, and the CI lock's own test cases follow. `v0.2.10` and every earlier tag
+  line and all five workflow pins (ci test, ci lint, release test, release goreleaser,
+  security) now name `1.26.12`, and the CI lock's own test cases follow. `v0.2.10` and every earlier tag
   were built with `go1.26.11` or older and carry these three. What a local Go does
   with the new line is the same as with the old one, one patch later: older than
   `1.26.12` with the default `GOTOOLCHAIN=auto`, it downloads and builds with
@@ -391,7 +454,11 @@ is described in full.
   built with Go `1.26.11`, so it carries the three `net/http` vulnerabilities this
   tag closes (see *Security*). Take this tag
   from the [Releases](https://github.com/codefit-cli/codefit/releases) list; see
-  [getting started](docs/guide/getting-started.md).
+  [getting started](docs/guide/getting-started.md). *(Update, 2026-12-12: since
+  `v0.2.11`, both resolve to `v0.2.11`, which carries the fix for this crash and is
+  built with Go `1.26.12`, and nothing else from this tag: none of the other
+  corrections above and none of the `0.3` work; see `[0.2.11]` above. Neither ever
+  selects a pre-release, so installing this tag still means naming it.)*
 - **Unchanged since `v0.3.0-alpha.2`:** Go `SEC-001` silent on a credential written
   as a concatenation, in parentheses or through a conversion
   ([#185](https://github.com/codefit-cli/codefit/issues/185)); `SEC-001` affirming
@@ -419,7 +486,8 @@ change to `main`. `main` already carries the same move: `go 1.26.11` with no
 `v0.3.0-alpha.1`. Relative to `v0.2.9`, the tag has **no source, rule or output
 change**: a Go toolchain and dependency bump, plus the workflow pins and triggers and
 the documentation that go with it. It is GitHub's "latest" release, and
-`go install …@latest` resolves to it. The full entry is the first one in the
+`go install …@latest` resolves to it. *(Update, 2026-12-12: since `v0.2.11`, both
+resolve to `v0.2.11`; see `[0.2.11]` above.)* The full entry is the first one in the
 [CHANGELOG at the tag](https://github.com/codefit-cli/codefit/blob/v0.2.10/CHANGELOG.md),
 where it is dated 2026-11-30, the day the patch was merged into the branch; the tag
 was published on 2026-12-02.
