@@ -104,11 +104,17 @@ here so the next reader does not have to rediscover them.
    statement. The guard `TestCoverage_PracticesIDsAreDeterministicExactlyWhereCheckPracticesRunsThem`
    pins the one production importer of the sensor (`internal/mcp/practices.go`), so the day
    scan-all runs it the guard fails on purpose.
-10. **The generated skill does not teach the tool yet.** `.claude/skills/codefit/SKILL.md` is
-    committed and locked to the rendered skill (`TestCommittedSkillMatchesRenderedSkill`), so
-    teaching the tool is a change to both; at this slice the tool is allowlisted in
-    `deliberatelyNotInSkill` with that reason, and its own description names the four rules and
-    every `measured: false` case.
+10. **The generated skill teaches the tool per language.** `internal/scaffold/skill.go` builds
+    its text from the same two facts the resolver reads — the registry's `PracticesCheck` flag
+    and the provider's declared practices rules — never from a list typed there. A project whose
+    language has practice rules (Go) is told the rule ids, that `codefit-scan-all` does not run
+    them, `changed_files` and `budget.withheld`; any other language is told codefit has no
+    practice rules for it yet and the tool answers `measured: false`; every language is told a
+    `measured: false` answer is not a clean result. Only a project whose language has practice
+    rules gains the description's best-practice trigger, because the description decides
+    whether the skill loads at all. The committed `.claude/skills/codefit/SKILL.md` is
+    regenerated with it (`TestCommittedSkillMatchesRenderedSkill`), and
+    `TestSkillTeachesPracticesPerLanguage` checks every registered language.
 
 ## Consequences
 
