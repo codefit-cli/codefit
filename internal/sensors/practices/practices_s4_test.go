@@ -19,30 +19,13 @@ import (
 
 // Slice S4 plumbing (docs/specs/practices-dimension.md R7 points 6, 7, 10, 11).
 // The walk-policy and bound tests drive the REAL providers through the REAL
-// walk. The parse-status tests need a provider that returns a finding from a
-// file its parser read only in part; until TypeScript has practice rules, the
-// one such fixture is the real TypeScript provider with one finding added
-// (statusProvider) — its parse status is the real parser's.
+// walk. The parse-status tests drive the real TypeScript rules over a file its
+// parser reads only in part, so both the finding and the status are real.
 
 func auditWith(t *testing.T, p providers.LanguageProvider, root string, scp scope.Scope) (practices.Result, error) {
 	t.Helper()
 	ctx := auditctx.AuditContext{ProjectRoot: root, Language: p.Language(), Scope: scp}
 	return practices.New(p).Audit(ctx)
-}
-
-// statusProvider is the real TypeScript provider whose practices analysis also
-// reports one finding on line 1 of every file, so the test can see whether a
-// file read in part keeps its findings. Its parse status is the real one.
-type statusProvider struct{ *typescript.Provider }
-
-func (s statusProvider) AnalyzePracticesFile(src providers.SourceFile) (providers.PracticesAnalysis, error) {
-	an, err := s.Provider.AnalyzePracticesFile(src)
-	if err != nil {
-		return an, err
-	}
-	an.Findings = append(an.Findings, findings.Finding{ID: "PRAC-003", Dimension: findings.DimensionPractices,
-		Severity: findings.SeverityInfo, File: src.Path, Line: 1, Confidence: 1})
-	return an, nil
 }
 
 // TC31 (sensor half): a file the error-recovering parser read only in part
@@ -52,10 +35,10 @@ func (s statusProvider) AnalyzePracticesFile(src providers.SourceFile) (provider
 // interface — the list is empty and parse_status_reported false.
 func TestPracticesFileAnalyzer_FileReadInPartKeepsItsFindingsAndIsListed(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, "src/broken.ts", "let a = 1;\nlet b = 2;\n}}}}\n")
+	writeFile(t, root, "src/broken.ts", "let a: any = 1;\nlet b = 2;\n}}}}\n")
 	writeFile(t, root, "src/clean.ts", "export const c = 1;\n")
 
-	res, err := auditWith(t, statusProvider{typescript.New()}, root, scope.Of(nil))
+	res, err := auditWith(t, typescript.New(), root, scope.Of(nil))
 	if err != nil {
 		t.Fatalf("Audit: %v", err)
 	}
@@ -268,5 +251,32 @@ func TestPerFileBound_SparseFileIsNeverRead(t *testing.T) {
 	}
 	if len(res.Oversize) != 1 || res.Oversize[0].Bytes != 64<<20 || res.Analysed != 0 {
 		t.Errorf("a 64 MiB file must be listed oversize with its size and not analysed; got %+v, analysed %d", res.Oversize, res.Analysed)
+	}
+}
+
+// R3's identity on a TypeScript file: every finding's fingerprint is the
+// formula over the exact text of its own line — a CRLF line keeps its "\r", and
+// a last line with no newline is still found. The file is split into lines once
+// per file, not once per finding (measured: a dense 1 MiB file with 22,545
+// findings took about 10 s with a split per finding). Mutation: return the line
+// before the finding's own (n-2) — every fingerprint changes and the test fails.
+func TestFingerprints_TypeScriptLinesAreTheFindingsOwn(t *testing.T) {
+	root := t.TempDir()
+	lines := []string{"let a: any = 1;\r", "let b = 2;\r", "let c: any = 3;\r", "", "let d: any[] = [];"}
+	writeFile(t, root, "src/ids.ts", strings.Join(lines, "\n"))
+
+	res, err := auditWith(t, typescript.New(), root, scope.Of(nil))
+	if err != nil {
+		t.Fatalf("Audit: %v", err)
+	}
+	got := byRule(res.Findings, "src/ids.ts", "PRAC-003")
+	if len(got) != 3 {
+		t.Fatalf("PRAC-003 findings = %d, want 3 (lines 1, 3 and 5): %+v", len(got), got)
+	}
+	for _, f := range got {
+		want := findings.Fingerprint("practices/PRAC-003", "src/ids.ts", lines[f.Line-1])
+		if f.Fingerprint != want {
+			t.Errorf("line %d: fingerprint = %s, want R3's identity over %q = %s", f.Line, f.Fingerprint, lines[f.Line-1], want)
+		}
 	}
 }

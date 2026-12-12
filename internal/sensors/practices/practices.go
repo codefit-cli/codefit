@@ -425,21 +425,23 @@ func applyCriticality(classifier *config.Config, rel string, fs []findings.Findi
 // stampFingerprints sets each finding's baseline identity with R3's formula —
 // the security sensor's: the dimension and rule id, the file, and the text of
 // the finding's line. Two rules on one line therefore never share an identity.
+// The file is split into lines once, not once per finding: a split per finding
+// costs findings × file size, about 10 s on a dense 1 MiB TypeScript file.
 func stampFingerprints(rel string, content []byte, fs []findings.Finding) {
+	var lines []string
 	for i := range fs {
 		if fs[i].Fingerprint == "" {
-			fs[i].Fingerprint = findings.Fingerprint(string(fs[i].Dimension)+"/"+fs[i].ID, rel, lineAt(content, fs[i].Line))
+			if lines == nil {
+				lines = strings.Split(string(content), "\n")
+			}
+			fs[i].Fingerprint = findings.Fingerprint(string(fs[i].Dimension)+"/"+fs[i].ID, rel, lineAt(lines, fs[i].Line))
 		}
 	}
 }
 
-// lineAt returns the 1-based n-th line of content (empty when out of range).
-func lineAt(content []byte, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	lines := strings.Split(string(content), "\n")
-	if n > len(lines) {
+// lineAt returns the 1-based n-th of lines (empty when out of range).
+func lineAt(lines []string, n int) string {
+	if n <= 0 || n > len(lines) {
 		return ""
 	}
 	return lines[n-1]
