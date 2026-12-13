@@ -409,6 +409,19 @@ func TestCheckPractices_GoKeepsItsSkippedShape(t *testing.T) {
 			t.Errorf("Go's skipped note must say %q; got %q", w, note)
 		}
 	}
+	// The note Go showed before S4 keeps its words: S4 only inserts the
+	// `oversize` sentence (R7 point 11) before `other_extension`. Mutation: end
+	// Go's policy note with "." instead of ";" — the first sentence changes.
+	const before = "Files the language's own tooling does not build are not checked, and are counted here. " +
+		"`testdata`: files with the provider's extensions under `testdata` directories, never opened and not in " +
+		"`scope`. `generated`: in-scope files carrying the generated-code header, opened and counted as audited " +
+		"in `scope`, but no practices rule ran on them; `generated_files` names the first 20 (sorted) and " +
+		"`generated_files_withheld` the rest. `oversize`: "
+	const after = "`other_extension`: files without the provider's extensions. Directories named .git, vendor, " +
+		"node_modules, dist, bin and .codefit are not walked and not counted."
+	if !strings.HasPrefix(note, before) || !strings.HasSuffix(note, after) {
+		t.Errorf("Go's skipped note changed beyond the `oversize` sentence:\n got %q\nwant prefix %q\nwant suffix %q", note, before, after)
+	}
 	if _, ok := top["parse_incomplete_withheld"]; ok {
 		t.Error("parse_incomplete_withheld must be absent when nothing is withheld")
 	}
