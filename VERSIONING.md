@@ -266,7 +266,8 @@ stage" — it does **not** claim `0.1.0` is done.
   dimension in `scoring.DefaultWeights()` (5 points, funded by `complexity`; ADR 0055), and
   the practices sensor with the standalone `codefit-check-practices` tool runs seven Go
   rules (`PRAC-001`, `PRAC-002`, `PRAC-003`, `PRAC-005`, `PRAC-006`, `PRAC-007`,
-  `PRAC-008`) for Go only. `codefit-scan-all`
+  `PRAC-008`) and seven TypeScript rules (`PRAC-003`, `PRAC-009` to `PRAC-014`).
+  `codefit-scan-all`
   does not run it, so `by_dimension.practices` is still `null` on every response.
   The MINOR ↔ phase table gains its `0.3.0` row only when Phase 3 is **complete and usable
   end-to-end from `main`** — review, practices, tests and regression risk, not one of them.

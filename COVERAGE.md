@@ -224,7 +224,7 @@ so a blind spot is *declared and known*, never silent (PRD §10).
   query analysis.
 
 - **Best-practice rules — run by `codefit-check-practices` only.** The TypeScript
-  practices rules (ADR 0105)
+  practices rules ([ADR 0105](docs/decisions/0105-the-typescript-practice-rules-are-hand-written-checks.md))
   are hand-written checks over the provider's own syntax tree, not YAML rules, and
   run on `.ts` and `.tsx` files. **`codefit-scan-all` does NOT run them**: its score
   and `by_dimension.practices` do not include them, so a clean `scan-all` says

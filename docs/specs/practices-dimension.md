@@ -129,6 +129,20 @@ copy of `32aec1e` in a scratch directory, never in the repository.
 | A3 | object-subset matching backtracks | CONFIRMED by reading, moot for S4 | `matcher.go:340-380` (`assign` recurses over every member for every pattern element); not timed here | nothing (security engine; backlog) |
 | A4 | `root` not validated, symlinked files read | CONFIRMED, inherited | `practices.go:131` walks `ctx.ProjectRoot` as given; `practices.go:160` reads a symlinked file's target | already in [Inherited limits](#inherited-limits-declared-not-fixed-here) |
 
+Found while building S4, and decided there (technical gaps; ADR 0105):
+
+- The fingerprint stamp split the whole file once per finding (cost findings × size): about
+  10 s on a dense 1 MiB file. It now splits once per file; the identity formula is unchanged
+  (R7 point 11).
+- `PRAC-011` could not read a spread argument or a computed key in the options literal; it now
+  abstains on both, and a method or getter named `signal` counts as present
+  ([PRAC-011](#prac-011--fetch-with-no-signal)).
+- The differential against `32aec1e` found Go's `skipped.note` changed by one character (";"
+  became ".") when its sentences moved into the Go walk policy; restored, and pinned by a test.
+- Go does not implement `PracticeCheckIDs()` (R7 point 12 requires it only of a provider that
+  implements it): its checks are not table-driven, and a hand-typed list would only repeat
+  `Declared`.
+
 ## R1 — A practices rule affirms only what it checked
 
 The dimension stays **deterministic**, as RF-05 and the PRD tool table declare — no
@@ -480,7 +494,12 @@ Requirements:
     hand-written source file seen in this repository's fixtures (the largest is 92,023 bytes).
     The superlinear times in A1 come from the security matcher, which practices does not run.
     The code slice re-measures with the real checks on the same inputs and records the result
-    in its ADR; it may lower the bound on that evidence, never raise it silently. Declared
+    in its ADR; it may lower the bound on that evidence, never raise it silently. *Re-measured
+    in S4 (ADR 0105), whole practices walk with the real checks:* the 92 KB fixture repeated to
+    920 KB in 0.29–0.33 s, the 41 KB `.tsx` fixture repeated to 986 KB in 0.47–0.50 s, and a
+    dense synthetic file just under the bound with 22,545 findings in 1.15–1.20 s — after the
+    sensor stopped splitting the file once per finding to stamp fingerprints, which had made
+    that file take about 10 s. The bound stays 1 MiB. Declared
     consequence: a hand-written file over 1 MiB, or a minified bundle saved as `.ts`, is not
     audited, and the response says so. TC36.
 12. **(S4) The check set is locked to the declared ids, statically and at run time (F2).**
@@ -1030,6 +1049,26 @@ non-test / test split was not recorded.
 
 In B the `fetch` calls are mostly in browser code.
 
+**Re-measured by the real rules (S4).** The seven checks, run through the practices sensor over
+scratch copies of the same four corpora (files analysed: A 740, B 298, C 346, D 115; the
+`.d.ts` files are skipped and counted). Non-test / test, classified by the provider's default
+test globs — no corpus has a `.codefit.yaml`. **These are the counts of record**; the table above
+is the replica's, kept for comparison.
+
+| rule | A | B | C | D |
+|---|---|---|---|---|
+| PRAC-003 | 160 / 155 | 0 / 0 | 12 / 13 | 2 / 0 |
+| PRAC-009 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 0 |
+| PRAC-010 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| PRAC-011 | 8 / 0 | 60 / 0 | 2 / 0 | 0 / 0 |
+| PRAC-012 | 1 / 0 | 0 / 1 | 13 / 0 | 0 / 0 |
+| PRAC-013 | 19 / 0 | 2 / 0 | 14 / 0 | 1 / 0 |
+| PRAC-014 | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+
+The real rules and the replica agree except for `PRAC-012` in B (0 / 1 against 0): a handler
+whose block holds only a comment, flagged by design and not counted by the replica. `PRAC-011`
+equals the replica's two rows added.
+
 **Sources were re-read verbatim** for this revision, from the source files each page is built
 from (the repository and branch are named in
 [What the default tools already show](#what-the-default-tools-already-show-typescript)); each
@@ -1070,7 +1109,8 @@ link macro, the quote gives the plain text.
   file with `any` (skipped, counted). Positive controls: `let x: any`, `as any`,
   `Record<string, any>`, `...args: any[]`, `<T = any>`, with a comment inside
   (`let x: /* c */ any`).
-- **Census.** 160 / 155 in A, 0 in B, 12 / 13 in C, 2 / 0 in D (replica).
+- **Census.** 160 / 155 in A, 0 in B, 12 / 13 in C, 2 / 0 in D (replica). Real rule (S4): the
+  same, 160 / 155, 0 / 0, 12 / 13, 2 / 0.
 
 ### PRAC-009 — `useEffect` with no dependency array
 
@@ -1093,11 +1133,13 @@ link macro, the quote gives the plain text.
   the decided list — recorded as candidates); `useEffect(fn, undefined)` (a second argument is
   present); `useEffect(...args)`; a custom hook that wraps `useEffect`; a global `React` with no
   import; `preact/hooks` or any module other than `"react"`; the name-resolution limits above.
+  An `import type` declaration or a `type` specifier binds no value, so it is not an import of
+  `useEffect` *(decided in S4)*.
 - **Negative fixtures.** `useEffect(fn, [])`; `useEffect(fn, [a])`; `useEffect(fn, deps)`;
   `useEffect(fn, undefined)`; a local function named `useEffect` with no React import;
   `useEffect` imported from `"preact/hooks"`; `useLayoutEffect(fn)`. Positive controls: each of
   the three spellings above, and `useEffect(/* c */ () => {})` spread over several lines.
-- **Census.** 0 / 0 in A, B and C; 1 / 0 in D (replica).
+- **Census.** 0 / 0 in A, B and C; 1 / 0 in D (replica). Real rule (S4): the same.
 
 ### PRAC-010 — an async callback passed to `forEach`
 
@@ -1126,8 +1168,8 @@ link macro, the quote gives the plain text.
   `a.forEachAsync(async …)`; `"a.forEach(async"` in a string. Positive controls:
   `a.forEach(async (x) => …)`, `a?.forEach(async function (x) {…})`, and the arrow with a
   comment between `async` and its parameters.
-- **Census.** 0 in all four corpora (replica). Kept by the owner's decision for its severity, not
-  its frequency.
+- **Census.** 0 in all four corpora (replica; the real rule in S4 agrees). Kept by the owner's
+  decision for its severity, not its frequency.
 
 ### PRAC-011 — `fetch` with no `signal`
 
@@ -1144,8 +1186,15 @@ link macro, the quote gives the plain text.
   where the file neither imports nor declares a top-level binding named `fetch`, and whose
   arguments are either
   - one argument (no options), the first argument not a `new Request(…)` expression; or
-  - two arguments, the second an object literal with no spread element and no property whose
-    key is `signal` (identifier key, string key `"signal"`, or shorthand `signal`).
+  - two arguments, the second an object literal with no spread element, no computed key and no
+    property whose key is `signal` (identifier key, string key `"signal"`, shorthand `signal`,
+    or a method or getter named `signal`).
+
+  A call with a spread argument (`fetch(...args)`) is not flagged, and neither is an options
+  literal with a computed key (`{ [k]: v }`, `{ ["signal"]: s }` included): the rule cannot read
+  them *(decided in S4, a technical gap: the attack listed only identifier, string and shorthand
+  keys)*. The file-level guard also covers top-level bindings named `window` and `globalThis`,
+  for the two member spellings.
 - **Does NOT see.** Options passed through a variable, a function call, a conditional or a
   spread (`fetch(u, opts)`, `fetch(u, { ...base })`) — not flagged, the rule cannot read them;
   a `Request` built elsewhere and passed by name (flagged with the message's caveat — known
@@ -1160,7 +1209,8 @@ link macro, the quote gives the plain text.
   "POST" })`, `window.fetch(u)`, `fetch(/* c */ u)`, and an options literal spread over several
   lines with a comment inside.
 - **Census.** No options: 1 in A, 25 in B, 2 in C, 0 in D; literal options without `signal`: 7
-  in A, 35 in B, 0 in C, 0 in D (replica).
+  in A, 35 in B, 0 in C, 0 in D (replica). Real rule (S4), both forms together: 8 / 0 in A,
+  60 / 0 in B, 2 / 0 in C, 0 in D — the replica's two rows added.
 
 ### PRAC-012 — `.catch` with an empty handler
 
@@ -1188,7 +1238,9 @@ link macro, the quote gives the plain text.
   (declared not seen); `.then(ok, () => {})`; `try { … } catch {}`; `.finally(() => {})`.
   Positive controls: `.catch(() => {})`, `.catch((_e) => {})`, `.catch(function () {})`,
   `p?.catch(() => {})`, and `.catch(() => { /* ignore */ })`.
-- **Census.** 1 in A, 0 in B, 13 in C, 0 in D (replica).
+- **Census.** 1 in A, 0 in B, 13 in C, 0 in D (replica). Real rule (S4): 1 / 0 in A, **0 / 1 in
+  B**, 13 / 0 in C, 0 in D. The B hit is a handler whose block holds only a comment, which this
+  section flags and the replica did not count.
 
 ### PRAC-013 — JSX `key` equal to the `.map` index
 
@@ -1214,14 +1266,17 @@ link macro, the quote gives the plain text.
   `React.Children.map(children, (c, i) => …)`; elements built in a `for` loop or `forEach` and
   pushed to an array; a callback passed by name; `.ts` files (no JSX); `.jsx` files (out of
   scope, R7 point 10).
-- **Fires on, declared.** A `.map` method on something that is not an array.
+- **Fires on, declared.** A `.map` method on something that is not an array; a variable declared
+  inside the callback that shadows the index (`const i = x.id; … key={i}`) — the rule does not
+  resolve that binding *(declared in S4)*.
 - **Negative fixtures.** `key={item.id}`; `key={i}` inside an inner function nested in the
   callback whose own parameters shadow `i`; `key={i}` where `i` is the FIRST parameter;
   `` key={`row-${i}`} `` (declared not seen); `Array.from(a, (x, i) => <li key={i} />)`; a `.ts`
   file. Positive controls: `a.map((x, i) => <li key={i} />)`, `a.map(function (x, i) { return
   <li key={i} /> })`, `a?.map(({ id }, index) => <Row key={index} />)`, and
   `<li key={/* c */ i} />`.
-- **Census.** 19 in A, 2 in B, 14 in C, 1 in D (replica).
+- **Census.** 19 in A, 2 in B, 14 in C, 1 in D (replica). Real rule (S4): the same, all in
+  non-test files.
 
 ### PRAC-014 — `process.env.X!`
 
@@ -1248,12 +1303,15 @@ link macro, the quote gives the plain text.
 - **Does NOT see.** A destructured read (`const { X } = process.env; X!`); an alias
   (`const env = process.env; env.X!`); `import.meta.env.X!` (Vite's environment object); `Bun.env`
   and `Deno.env.get`; `process.env.X as string` (an `as` assertion, also unchecked at run time);
-  wrappers (`env("X")!`); validation libraries; a check elsewhere that makes the assertion safe.
+  wrappers (`env("X")!`); validation libraries; a check elsewhere that makes the assertion safe;
+  a parenthesized operand (`(process.env.X)!`) and an index that is not a string literal
+  (`process.env[name]!`) *(declared in S4)*.
 - **Negative fixtures.** `process.env.X ?? "d"`; `process.env.X || "d"`; `process.env.X as string`
   (declared not seen); `const { X } = process.env`; `other.env.X!`; a file with its own top-level
   `const process = …`. Positive controls: `process.env.X!`, `process.env["X"]!`, the same with
   `import process from "node:process"`, and `process.env./* c */X!`.
-- **Census.** 1 in A, 1 in B, 0 in C, 0 in D (replica).
+- **Census.** 1 in A, 1 in B, 0 in C, 0 in D (replica). Real rule (S4): the same, both in
+  non-test files.
 
 ### Candidates left out, with their reason
 

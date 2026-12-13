@@ -16,12 +16,12 @@ All notable changes to codefit are documented here. The format is based on
 
 ### Added
 
-- **`codefit-check-practices`, for Go only.** A standalone MCP tool that runs the
+- **`codefit-check-practices`, for Go and TypeScript.** A standalone MCP tool that runs the
   Go provider's best-practice rules — first the four that existed (`PRAC-001`,
   `PRAC-002`, `PRAC-003`, `PRAC-005`), seven with the rule set below — through a new
   practices sensor.
   It is **not** run by `codefit-scan-all`, so the `scan-all` score is unchanged,
-  and it never blocks. Any other language answers `measured: false` ("codefit has
+  and it never blocks. A language with no practice rules answers `measured: false` ("codefit has
   no practice rules for <language> yet"), and so does a run that audited nothing:
   no file to check, `changed_files` naming none, `sensors.practices.enabled:
   false`, or no file analysed. A file that does not parse is listed in
@@ -43,6 +43,23 @@ All notable changes to codefit are documented here. The format is based on
   `http.ListenAndServe` and `http.ListenAndServeTLS`, whose server has no read,
   header, write or idle timeout. Their severities — `low`, `medium`, `medium` — are a
   proposal pending the owner. `codefit-scan-all` does not run them.
+- **Seven TypeScript practice rules, run by `codefit-check-practices`** (ADR 0105), on
+  `.ts` and `.tsx` files: `PRAC-003` an explicit `any` (`info`), `PRAC-009` `useEffect`
+  with no dependency array (`info`), `PRAC-010` an `async` callback passed to `.forEach`
+  (`medium`), `PRAC-011` `fetch` with no `signal` (`low`), `PRAC-012` `.catch` with an
+  empty handler (`low`), `PRAC-013` a JSX `key` equal to the `.map` index (`low`) and
+  `PRAC-014` `process.env.X!` (`low`). They are hand-written checks over the provider's
+  syntax tree, not YAML rules; the rule engine and the security rules are unchanged.
+  Each message states the checked fact and what the check did not look at. A file the
+  parser reads only in part is listed in `parse_incomplete` and keeps its findings;
+  `.d.ts` files, `.next` build output and generated files are counted, not checked;
+  JavaScript-family files are counted per extension in
+  `skipped.unread_related_extensions`. `codefit-coverage` for TypeScript serves each
+  rule as an entry, with what it does not see, plus the default test paths, the
+  candidates left out and what is left to the agent. `codefit-scan-all` does not run
+  them.
+- **A 1 MiB per-file bound for the practices walk.** A larger file is listed in
+  `skipped.oversize` with its size and is not analysed; the response says so.
 
 ### Changed
 
@@ -67,8 +84,21 @@ All notable changes to codefit are documented here. The format is based on
   Go project it names the Go rules, says `codefit-scan-all` does not run them, and
   explains `changed_files` and the withheld tail of the budget; for any other language
   it says the tool answers `measured: false`. Either way it says a `measured: false`
-  answer is not a clean result. Only a Go project's skill description adds a
+  answer is not a clean result. A Go or TypeScript project's skill names that
+  language's rules, and only those two languages' skill descriptions add a
   best-practice trigger.
+- **The `codefit-check-practices` response caps every list that grows with the
+  project** (`parse_incomplete`, `skipped.generated_files`, `skipped.oversize`,
+  `scope.unmatched`) at 20 entries with a `…_withheld` count, and declares
+  `budget.fixed_part_over_budget` instead of answering over budget silently. For Go
+  the response gains `skipped.oversize` (an empty list on most projects) and one
+  sentence in `skipped.note`, so slightly fewer findings fit the budget; Go's
+  findings, counts and score are unchanged. An error from a provider's per-file
+  practices analysis (TypeScript's) that is not a parse status is a tool error. `skipped.testdata` is present only for a
+  language whose walk skips `testdata` (Go).
+- **The practices walk stamps fingerprints in time linear in the file's size.** A
+  dense 1 MiB TypeScript file with 22,545 findings took about 10 s and now takes
+  about 1.2 s; fingerprints are unchanged.
 
 ## [0.2.11] — 2026-12-12
 

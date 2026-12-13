@@ -11,8 +11,8 @@ import (
 
 // TestHandleCoverage_Go_DeclaredPracticesAreServedAsRunByCheckPractices asks
 // codefit-coverage for go what it covers, through the real handler and the real
-// Go provider, and checks the answer about the four practices rules the
-// provider implements.
+// Go provider, and checks the answer about the practices rules the provider
+// declares.
 //
 // Since slice S3 those rules ARE run — by codefit-check-practices, and by
 // nothing else: codefit-scan-all does not run the practices sensor yet. Each id

@@ -1199,7 +1199,7 @@ an actionable review on a real PlantaLinda PR.
 | thread | what it is | state |
 |---|---|---|
 | **H0** | layer 0 (`changed_files`) + the finding cache | ✅ shipped in `v0.2.7` |
-| **H1** | the practices dimension | 🔨 4 of 7 slices (S1, S2, S3, T3) — see `docs/specs/practices-dimension.md` |
+| **H1** | the practices dimension | 🔨 5 of 7 slices (S1, S2, S3, T3, S4) — see `docs/specs/practices-dimension.md` |
 | **H2** | tests quality + regression risk | ⬜ not started (H0 unblocked it) |
 | **H3** | code review — **the phase's close criterion** | ⬜ not started |
 | **H4** | the closing protocol — **the cycle closes** | ✅ 3 of 3 slices — see [ADR 0081](decisions/0081-agent-verdicts-persist-in-the-baseline-and-never-silence.md) |
@@ -1208,9 +1208,15 @@ S3 shipped the sensor and `codefit-check-practices` for **Go only**, standalone,
 `scan-all`. T3 added the Go rule set — the PRAC-001/PRAC-005 refinements and
 PRAC-006/007/008, seven rules, each with its declared limits
 ([ADR 0104](decisions/0104-the-go-practice-rule-set.md)); the severities of the three new
-rules are a proposal pending the owner. H1's remaining slices: the **TypeScript** rules that
-make it a product (S4), the per-rule severity config (S5), and the mandatory close — wiring it
-into `scan-all` (DoD, per ADR 0016).
+rules are a proposal pending the owner. S4 added the **TypeScript** rules — `PRAC-003` and
+`PRAC-009` to `PRAC-014`, hand-written checks in the provider, not YAML
+([ADR 0105](decisions/0105-the-typescript-practice-rules-are-hand-written-checks.md)) — with
+the walk policy, the per-file parse status and size bound, and the capped response they
+needed. Still open from S4: which paths TypeScript treats as tests without a config (open
+decision (e); the limit is declared), and the security sensor's fingerprint stamp, which still
+splits a file once per finding (the practices one no longer does). H1's remaining slices: the
+per-rule severity config (S5), and the mandatory close — wiring it into `scan-all` (DoD, per
+ADR 0016).
 
 ### H4 — CLOSED 2026-08-22. Measured 2026-08-18, and it outranked its position in this table
 
