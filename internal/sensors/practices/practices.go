@@ -2,6 +2,8 @@ package practices
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -43,9 +45,29 @@ type GeneratedFileDetector interface {
 	IsGenerated(src providers.SourceFile) bool
 }
 
-// testdataDir is the directory name the Go tool ignores (`go help packages`);
-// the practices walk skips it and counts its files (R7 point 7).
-const testdataDir = "testdata"
+// MaxFileBytes is the per-file bound (R7 point 11): the practices walk does not
+// analyse a file larger than 1 MiB. Such a file is counted as auditable and
+// audited in `scope`, listed in Result.Oversize with its size, and never
+// analysed — so never counted as clean. The bound is the sensor's, for every
+// language. Its size is read before the file is (os.Stat), and the read itself
+// is bounded too, so a file that grows in between is not loaded whole either.
+const MaxFileBytes = 1 << 20
+
+// OversizeFile is an in-scope file over MaxFileBytes: its path and byte size.
+type OversizeFile struct {
+	File  string `json:"file"`
+	Bytes int64  `json:"bytes"`
+}
+
+// PolicyOf returns the practices walk policy p declares, or the zero policy —
+// no kind skipped beyond the shared never-walked directories — when p declares
+// none (R7 point 7).
+func PolicyOf(p providers.LanguageProvider) providers.PracticesWalkPolicy {
+	if wp, ok := p.(providers.PracticesWalkPolicyProvider); ok {
+		return wp.PracticesWalkPolicy()
+	}
+	return providers.PracticesWalkPolicy{}
+}
 
 // skipDirs are never walked, the same set the security sensor skips
 // (internal/sensors/security). Their files are not counted anywhere.
@@ -83,23 +105,42 @@ var _ sensors.Sensor = (*Sensor)(nil)
 // field for.
 //
 // In the embedded SensorResult, AuditedFiles are the in-scope files the walk
-// OPENED: the ones the rules ran on, the ones that failed to parse, and the
-// ones recognised as generated. ParseIncomplete lists the files that failed to
-// parse (reason ReasonParseError); ParseStatusReported stays false, because a
-// provider's AnalyzePractices reports an error, not whether a file it did parse
-// was read whole.
+// took up: the ones the rules ran on, the ones that failed to parse, the ones
+// recognised as generated and the ones over the per-file bound.
+//
+// ParseIncomplete depends on the provider. One that implements
+// providers.PracticesFileAnalyzer (an error-recovering parser: TypeScript)
+// reports a parse status per file: a file read only in part keeps its findings,
+// counts as analysed and is listed with the parser's reason and line, and
+// ParseStatusReported is true once a file was analysed. One that does not (Go)
+// reports a parse failure as an error from AnalyzePractices: the file is listed
+// with ReasonParseError, no rule ran on it, and ParseStatusReported stays false.
 type Result struct {
 	findings.SensorResult
-	// Analysed is how many opened files the rules actually ran on.
+	// Analysed is how many files the rules actually ran on. It is incremented
+	// in ONE place, after the provider's checks ran over the file's tree; the
+	// measured decision reads it (R7 point 3, TC32).
 	Analysed int
 	// SkippedTestdata counts the files with the provider's extensions under a
-	// testdata directory, at any depth. They are not auditable and never opened.
+	// directory the policy names in TestdataDirs, at any depth. They are not
+	// auditable and never opened.
 	SkippedTestdata int
+	// SkippedBuildDirectory counts the files with the provider's extensions
+	// under a directory the policy names in BuildDirs. Never opened.
+	SkippedBuildDirectory int
+	// SkippedDeclaration counts the files whose name ends in one of the
+	// policy's DeclarationSuffixes. Never opened.
+	SkippedDeclaration int
 	// SkippedGenerated names, sorted, the in-scope files the provider
 	// recognised as generated. They were opened, and no rule ran on them.
 	SkippedGenerated []string
+	// Oversize lists, sorted by path, the in-scope files over MaxFileBytes.
+	Oversize []OversizeFile
+	// UnreadRelated counts, per extension, the files with one of the policy's
+	// RelatedExtensions — nil when the policy declares none.
+	UnreadRelated map[string]int
 	// SkippedOtherExtension counts the files outside a skipped directory whose
-	// extension the provider does not declare.
+	// extension is neither the provider's nor a related one.
 	SkippedOtherExtension int
 	// Classification is ClassifiedByConfig or ClassifiedByProviderDefaults.
 	Classification string
@@ -125,8 +166,24 @@ func (s *Sensor) Audit(ctx auditctx.AuditContext) (Result, error) {
 	narrowed := ctx.Scope.Narrows()
 	classifier, source := classifierFor(ctx.Config, s.provider)
 	detector, canDetect := s.provider.(GeneratedFileDetector)
+	statusAnalyzer, reportsStatus := s.provider.(providers.PracticesFileAnalyzer)
+	policy := PolicyOf(s.provider)
 
 	res := Result{Classification: source}
+	if len(policy.RelatedExtensions) > 0 {
+		res.UnreadRelated = make(map[string]int, len(policy.RelatedExtensions))
+	}
+	// dirCounter names the counter a directory the policy skips adds to, or nil.
+	dirCounter := func(name string) *int {
+		switch {
+		case slices.Contains(policy.TestdataDirs, name):
+			return &res.SkippedTestdata
+		case slices.Contains(policy.BuildDirs, name):
+			return &res.SkippedBuildDirectory
+		}
+		return nil
+	}
+	allReported := true
 	var all []findings.Finding
 	walkErr := filepath.WalkDir(ctx.ProjectRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -136,18 +193,29 @@ func (s *Sensor) Audit(ctx auditctx.AuditContext) (Result, error) {
 			if skipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
-			if d.Name() == testdataDir && path != ctx.ProjectRoot {
+			if path == ctx.ProjectRoot {
+				return nil
+			}
+			if counter := dirCounter(d.Name()); counter != nil {
 				n, countErr := countWithExtensions(path, exts)
 				if countErr != nil {
 					return countErr
 				}
-				res.SkippedTestdata += n
+				*counter += n
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !slices.Contains(exts, filepath.Ext(path)) {
-			res.SkippedOtherExtension++
+		if hasAnySuffix(d.Name(), policy.DeclarationSuffixes) {
+			res.SkippedDeclaration++
+			return nil
+		}
+		if ext := filepath.Ext(path); !slices.Contains(exts, ext) {
+			if slices.Contains(policy.RelatedExtensions, ext) {
+				res.UnreadRelated[ext]++
+			} else {
+				res.SkippedOtherExtension++
+			}
 			return nil
 		}
 		rel := relPath(ctx.ProjectRoot, path)
@@ -157,9 +225,13 @@ func (s *Sensor) Audit(ctx auditctx.AuditContext) (Result, error) {
 		}
 		res.AuditedFiles = append(res.AuditedFiles, rel)
 
-		raw, readErr := os.ReadFile(path)
+		raw, size, readErr := readBounded(path)
 		if readErr != nil {
 			return readErr
+		}
+		if raw == nil {
+			res.Oversize = append(res.Oversize, OversizeFile{File: rel, Bytes: size})
+			return nil
 		}
 		// Bytes become text before the provider sees them, as in the security
 		// sensor: a byte-order mark must not reach the parser.
@@ -169,12 +241,32 @@ func (s *Sensor) Audit(ctx auditctx.AuditContext) (Result, error) {
 			res.SkippedGenerated = append(res.SkippedGenerated, rel)
 			return nil
 		}
-		fileFindings, analyzeErr := s.provider.AnalyzePractices(src)
-		if analyzeErr != nil {
-			res.ParseIncomplete = append(res.ParseIncomplete, findings.IncompleteFile{
-				File: rel, Reason: ReasonParseError, Line: errorLine(analyzeErr),
-			})
-			return nil
+		var fileFindings []findings.Finding
+		if reportsStatus {
+			an, analyzeErr := statusAnalyzer.AnalyzePracticesFile(src)
+			if analyzeErr != nil {
+				// The parser recovers from errors and reports damage through the
+				// status, so an error means the checks could not run at all: a
+				// tool error, never a file "that failed to parse" (R7 point 6).
+				return fmt.Errorf("analysing %s for practices: %w", rel, analyzeErr)
+			}
+			fileFindings = an.Findings
+			if !an.Parse.Reported {
+				allReported = false
+			} else if !an.Parse.Complete {
+				res.ParseIncomplete = append(res.ParseIncomplete, findings.IncompleteFile{
+					File: rel, Reason: an.Parse.Reason, Line: an.Parse.Line,
+				})
+			}
+		} else {
+			var analyzeErr error
+			fileFindings, analyzeErr = s.provider.AnalyzePractices(src)
+			if analyzeErr != nil {
+				res.ParseIncomplete = append(res.ParseIncomplete, findings.IncompleteFile{
+					File: rel, Reason: ReasonParseError, Line: errorLine(analyzeErr),
+				})
+				return nil
+			}
 		}
 		res.Analysed++
 		stampFingerprints(rel, content, fileFindings)
@@ -190,13 +282,58 @@ func (s *Sensor) Audit(ctx auditctx.AuditContext) (Result, error) {
 	sort.Strings(res.AuditedFiles)
 	sort.Strings(res.SkippedGenerated)
 	sort.Slice(res.ParseIncomplete, func(i, j int) bool { return res.ParseIncomplete[i].File < res.ParseIncomplete[j].File })
+	sort.Slice(res.Oversize, func(i, j int) bool { return res.Oversize[i].File < res.Oversize[j].File })
 
 	res.Sensor = s.Name()
 	res.Findings = all
 	res.Score = scoring.DimensionScore(all)
-	res.ParseStatusReported = false
+	// ADR 0090's definition: reported only when the provider reports a status
+	// for every analysed file AND at least one file was analysed.
+	res.ParseStatusReported = reportsStatus && allReported && res.Analysed > 0
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res, nil
+}
+
+// readBounded reads the file at path unless it is over MaxFileBytes. It returns
+// nil content and the size for a file over the bound: the size from os.Stat when
+// that already exceeds it (the file is never opened), else from a read capped
+// at one byte past the bound, so a file that grew after the Stat — or one whose
+// Stat size says nothing, such as a device reached through a symlink — is never
+// loaded whole.
+func readBounded(path string) (content []byte, size int64, err error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if info.Size() > MaxFileBytes {
+		return nil, info.Size(), nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
+	raw, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(raw) > MaxFileBytes {
+		return nil, max(info.Size(), int64(len(raw))), nil
+	}
+	if raw == nil {
+		raw = []byte{}
+	}
+	return raw, int64(len(raw)), nil
+}
+
+// hasAnySuffix reports whether name ends in one of suffixes.
+func hasAnySuffix(name string, suffixes []string) bool {
+	for _, s := range suffixes {
+		if strings.HasSuffix(name, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // countWithExtensions counts the files under dir whose extension is one of
@@ -288,21 +425,23 @@ func applyCriticality(classifier *config.Config, rel string, fs []findings.Findi
 // stampFingerprints sets each finding's baseline identity with R3's formula —
 // the security sensor's: the dimension and rule id, the file, and the text of
 // the finding's line. Two rules on one line therefore never share an identity.
+// The file is split into lines once, not once per finding: a split per finding
+// costs findings × file size, about 10 s on a dense 1 MiB TypeScript file.
 func stampFingerprints(rel string, content []byte, fs []findings.Finding) {
+	var lines []string
 	for i := range fs {
 		if fs[i].Fingerprint == "" {
-			fs[i].Fingerprint = findings.Fingerprint(string(fs[i].Dimension)+"/"+fs[i].ID, rel, lineAt(content, fs[i].Line))
+			if lines == nil {
+				lines = strings.Split(string(content), "\n")
+			}
+			fs[i].Fingerprint = findings.Fingerprint(string(fs[i].Dimension)+"/"+fs[i].ID, rel, lineAt(lines, fs[i].Line))
 		}
 	}
 }
 
-// lineAt returns the 1-based n-th line of content (empty when out of range).
-func lineAt(content []byte, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	lines := strings.Split(string(content), "\n")
-	if n > len(lines) {
+// lineAt returns the 1-based n-th of lines (empty when out of range).
+func lineAt(lines []string, n int) string {
+	if n <= 0 || n > len(lines) {
 		return ""
 	}
 	return lines[n-1]

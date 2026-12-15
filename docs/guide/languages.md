@@ -9,13 +9,13 @@
 
 Reach is **per dimension AND per language**, and this is the first thing to know —
 not a footnote. Two of the six dimensions codefit is scoped to audit ship today, and a third —
-best practices — runs for Go only, outside `codefit-scan-all`:
+best practices — runs for Go and TypeScript, outside `codefit-scan-all`:
 
 | dimension | what runs on `main` |
 |---|---|
 | **Security** (rules + surface mapping) | **TypeScript** — 4 of 4 surface categories · **Go** — 6 rules, 1 of 4 categories (`authz`) · **any other language: refused with an error**, never a false all-clear |
 | **Database** (schema structure) | **any language** — the schema parser resolves by file shape (`.prisma` / `.sql`), never by your project's language |
-| **Practices** (best-practice rules) | **Go** — 7 rules, run only by the standalone `codefit-check-practices`; `codefit-scan-all` does **not** run them, so `by_dimension.practices` stays `null` · **any other language: `measured: false`** ("not measured", with a note), never a clean result |
+| **Practices** (best-practice rules) | **Go** — 7 rules · **TypeScript** — 7 rules, on `.ts` and `.tsx` files; both run only by the standalone `codefit-check-practices`; `codefit-scan-all` does **not** run them, so `by_dimension.practices` stays `null` · **any other language: `measured: false`** ("not measured", with a note), never a clean result |
 | Complexity · Regression risk · Deep-review quality | **not built** — no sensor exists; they are scope, not capability |
 
 So: a Python or Java backend gets the **database** dimension audited if it declares
@@ -33,8 +33,8 @@ Full breakdown: [Status](#status--phase-2-the-database-dimension-olap-closed) ·
 usable today**: the finding cache and `changed_files` scoping (H0), and the closing
 protocol (H4) — the agent records what it reasoned, `scan-all` hands it back, and a
 confirmed still-present problem counts in the score. The practices dimension is
-**partly built**: `codefit-check-practices` runs seven best-practice rules for **Go
-only**, and `codefit-scan-all` does not run them. The tests/regression and
+**partly built**: `codefit-check-practices` runs seven best-practice rules for **Go**
+and seven for **TypeScript**, and `codefit-scan-all` does not run them. The tests/regression and
 deep-review dimensions are **not built**, and the
 phase does not close until `codefit-review-code` exists. See
 [docs/roadmap.md](../roadmap.md).
@@ -161,8 +161,8 @@ by design (surface is a question for the agent, so it is never scored) but reads
 **literal values in the query model** — carrying the WHERE's literals so the
 cross can infer cardinality from usage (a `String` used as an enum, a `DateTime` used
 as a flag) and tell an equality filter from a range, the two field-observed limits of
-the index-vs-query cross; Phase 3 code review / tests, and best practices beyond Go
-and inside `codefit-scan-all`; Phase 4
+the index-vs-query cross; Phase 3 code review / tests, and best practices beyond Go and
+TypeScript and inside `codefit-scan-all`; Phase 4
 knowledge packs + `update`.
 See the [PRD](../PRD-codefit-v1.4.md) §25 and [VERSIONING.md](../../VERSIONING.md).
 
@@ -193,7 +193,7 @@ Concretely, on `main` — so you know exactly what to expect without reading
   loop over a literal 3-element array is enumerated exactly like one over an unbounded
   query result, with the iterated source named as a fact so the agent dismisses it at a
   glance.
-- **Best practices (Go only, standalone).** `codefit-check-practices` runs seven
+- **Best practices (Go, standalone).** `codefit-check-practices` runs seven
   deterministic Go rules — `PRAC-001` (a trailing return value discarded with `_`),
   `PRAC-002` (`defer` inside a loop), `PRAC-003` (the empty interface), `PRAC-005`
   (`panic` outside package `main`), `PRAC-006` (`os.Exit` or `log.Fatal*` outside
@@ -202,8 +202,26 @@ Concretely, on `main` — so you know exactly what to expect without reading
   timeouts). Each rule's limits are declared in its `coverage` block and in
   [COVERAGE.md](../../COVERAGE.md). Files under `testdata` and generated files are
   not checked and are counted; a file that does not parse is listed, not fatal. It
-  is **not** run by `codefit-scan-all`. Every other language answers
+  is **not** run by `codefit-scan-all`. Every language but Go and TypeScript answers
   `measured: false` — not measured, never a clean result.
+- **Best practices (TypeScript, standalone).** The same tool runs seven TypeScript
+  rules on `.ts` and `.tsx` files, written as checks over the provider's own syntax
+  tree, not YAML ([ADR 0105](../decisions/0105-the-typescript-practice-rules-are-hand-written-checks.md)):
+  `PRAC-003` (an explicit `any`), `PRAC-009` (`useEffect` with no dependency array),
+  `PRAC-010` (an `async` callback passed to `.forEach`), `PRAC-011` (`fetch` with no
+  `signal`), `PRAC-012` (`.catch` with an empty handler), `PRAC-013` (a JSX `key` equal
+  to the `.map` index) and `PRAC-014` (`process.env.X!`). Each message states the fact
+  and what the check did not look at (the receiver's type, a check made elsewhere).
+  `.d.ts` files, `.next` build output and generated files are counted, not checked;
+  JavaScript-family files (`.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`) are counted
+  per extension and not read; a file the parser reads only in part is listed in
+  `parse_incomplete` and keeps its findings; a file over 1 MiB is listed in
+  `skipped.oversize` and not analysed. Without `project.path_criticality`, only
+  `*.test.ts(x)` and `*.spec.ts(x)` are test paths, and the coverage block says so.
+
+  Measured on four real TypeScript projects (three Next.js apps, one Vite React app;
+  115 to 740 files analysed): 4 to 344 findings per project, most of them `PRAC-003`
+  where the project writes `any`, and the walk took 0.5 to 3.1 s.
 - **Dependency CVEs.** `codefit-check-cves` checks dependencies against
   [OSV.dev](https://osv.dev) (free, no API key) using the **exact** versions from
   `package-lock.json` / `go.mod` — never guessed from `package.json` ranges (no

@@ -188,11 +188,6 @@ func (p *Provider) AnalyzeFile(src providers.SourceFile) (providers.FileAnalysis
 	}, nil
 }
 
-// AnalyzePractices is a stub; the best-practice rules arrive in Prompt 1.2.
-func (*Provider) AnalyzePractices(providers.SourceFile) ([]findings.Finding, error) {
-	return nil, nil
-}
-
 // AnalyzeSurface maps the auditable structural surface of a TypeScript file by
 // running the provider's surface queries through the agnostic framework, which
 // stamps the stable ids. Today only IDOR (Next App Router) is wired; authz and

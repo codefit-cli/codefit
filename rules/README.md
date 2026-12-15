@@ -4,6 +4,15 @@
 > provider's** detection mechanism, not codefit's cross-language architecture.
 > Each language owns its detector; Go, for example, uses hand-written `go/ast`
 > analysis and has no rule files.
+>
+> **TypeScript's practice rules are not here either (ADR 0105).** `PRAC-003` and
+> `PRAC-009` to `PRAC-014` are hand-written Go checks in
+> `internal/providers/typescript/practices_rules.go`, and there is no
+> `rules/typescript/practices/` directory. The matcher compiles patterns as
+> TypeScript, so a JSX pattern cannot be written, and several of those rules need
+> facts it has no operator for (a file-level import or binding of `fetch`,
+> `process` or `useEffect`; the enclosing function being the first argument of
+> `.map`). The rules in this directory are the security rules.
 
 Declarative detection rules in a **subset of the Semgrep rule format** (see PRD
 section 17). These are codefit's deterministic security/best-practice rules:

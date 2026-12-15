@@ -99,6 +99,34 @@
       "status": "deterministic"
     },
     {
+      "id": "PRAC-003",
+      "status": "deterministic"
+    },
+    {
+      "id": "PRAC-009",
+      "status": "deterministic"
+    },
+    {
+      "id": "PRAC-010",
+      "status": "deterministic"
+    },
+    {
+      "id": "PRAC-011",
+      "status": "deterministic"
+    },
+    {
+      "id": "PRAC-012",
+      "status": "deterministic"
+    },
+    {
+      "id": "PRAC-013",
+      "status": "deterministic"
+    },
+    {
+      "id": "PRAC-014",
+      "status": "deterministic"
+    },
+    {
       "id": "ts.sql-injection-via-intermediate",
       "status": "reasoning"
     },
@@ -356,6 +384,18 @@
     },
     {
       "id": "db.sqlddl-drop-index-and-constraint",
+      "status": "not_covered"
+    },
+    {
+      "id": "ts.practices-default-test-paths",
+      "status": "not_covered"
+    },
+    {
+      "id": "ts.practices-candidates-left-out",
+      "status": "not_covered"
+    },
+    {
+      "id": "ts.practices-left-to-the-agent",
       "status": "not_covered"
     },
     {

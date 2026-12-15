@@ -27,7 +27,12 @@ const (
 //   - Unmatched are the requested paths the audit never reached: deleted, wrong
 //     extension, outside the project, inside a skipped directory. Without it an
 //     agent that passes three wrong paths gets "0 findings" and reads it as
-//     clean. Requested always equals Audited + len(Unmatched).
+//     clean. Requested always equals Audited + len(Unmatched) +
+//     UnmatchedWithheld.
+//   - UnmatchedWithheld is how many unmatched paths a capped list does not name.
+//     Only codefit-check-practices caps the list (docs/specs/
+//     practices-dimension.md R8 point 3); every other tool leaves it 0, so their
+//     blocks serialize exactly as before.
 //   - Note is MANDATORY when partial and, when full, FORBIDDEN unless audited
 //     files were not parsed whole (see Validate): that is the one caveat a full
 //     audit can have, and it is then mandatory too (ADR 0090).
@@ -35,13 +40,14 @@ const (
 //     It is never serialized — the response lists the files themselves in
 //     `parse_incomplete` — and exists so Validate can hold the note to it.
 type ScopeBlock struct {
-	Mode            string   `json:"mode"`
-	Requested       int      `json:"requested"`
-	Audited         int      `json:"audited"`
-	AuditableTotal  int      `json:"auditable_total"`
-	Unmatched       []string `json:"unmatched,omitempty"`
-	Note            string   `json:"note"`
-	ParseIncomplete int      `json:"-"`
+	Mode              string   `json:"mode"`
+	Requested         int      `json:"requested"`
+	Audited           int      `json:"audited"`
+	AuditableTotal    int      `json:"auditable_total"`
+	Unmatched         []string `json:"unmatched,omitempty"`
+	UnmatchedWithheld int      `json:"unmatched_withheld,omitempty"`
+	Note              string   `json:"note"`
+	ParseIncomplete   int      `json:"-"`
 }
 
 // Validate enforces the honesty invariant in BOTH directions: a partial scan
@@ -55,6 +61,10 @@ type ScopeBlock struct {
 // either mode ParseIncomplete > 0 with no note fails (amended 2026-11-26,
 // docs/specs/change-scope.md R1).
 func (s ScopeBlock) Validate() error {
+	if s.UnmatchedWithheld > 0 && s.Requested != s.Audited+len(s.Unmatched)+s.UnmatchedWithheld {
+		return fmt.Errorf("codefit internal: the scope says %d requested, %d audited, %d unmatched named and %d withheld — "+
+			"the counts must add up", s.Requested, s.Audited, len(s.Unmatched), s.UnmatchedWithheld)
+	}
 	if s.ParseIncomplete > 0 && s.Note == "" {
 		return fmt.Errorf("codefit internal: %d audited file(s) were not parsed whole and the scope reported no note — "+
 			"an audit that did not read its files whole must say so", s.ParseIncomplete)

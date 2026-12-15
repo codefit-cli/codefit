@@ -39,9 +39,9 @@ const ignoreCfg = "version: \"1\"\nproject:\n  name: t\n  language: typescript\n
 // that reach the load. They cover all four load paths: runSecurity
 // (scan-security, scan-endpoint, baseline-prune, baseline-record-verdict, and
 // scan-all's security pass), scan-all's own load, scan-db's, and
-// check-practices'. check-practices is listed twice: for go, which it runs, and
-// for typescript, which it answers measured: false — the config loads before
-// that answer, so a broken config is a tool error either way.
+// check-practices'. check-practices is listed twice, for go and for typescript,
+// both of which it runs; the config loads before any answer, so a broken config
+// is a tool error either way.
 // baseline-record-verdict needs one verdict: an empty batch returns before any
 // analysis, so it reads no config.
 var configReadingTools = []struct {

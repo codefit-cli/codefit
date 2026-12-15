@@ -160,23 +160,33 @@ func NewServer() *mcpsdk.Server {
 		"Check the project's dependencies for known vulnerabilities via OSV.dev (free, no API key). Reads EXACT versions from lockfiles (package-lock.json) and go.mod — it does NOT resolve package.json ranges; a manifest present without its lockfile is reported as a note, never guessed. Input: {root}. Returns the vulnerable dependencies with each vulnerability's CVE/GHSA id, severity, fixed version and references.",
 		HandleCheckCVEs)
 	addTool(s, string(ToolCheckPractices),
-		"Check a project against codefit's deterministic best-practice rules. Today only Go has practice rules: "+
+		"Check a project against codefit's deterministic best-practice rules. Go and TypeScript have practice rules; "+
+			"ids are shared across languages (one fact, one id). Go: "+
 			"PRAC-001 (a call's trailing return value discarded with `_`), PRAC-002 (`defer` inside a loop), PRAC-003 (the empty "+
 			"interface), PRAC-005 (`panic` outside package main), PRAC-006 (`os.Exit` or `log.Fatal*` outside func main), "+
 			"PRAC-007 (`http.Get`/`Head`/`Post`/`PostForm`, or those methods on `http.DefaultClient`: a request through "+
 			"the default client, whose Timeout is zero, with no context), PRAC-008 (the package-level "+
-			"`http.ListenAndServe`/`ListenAndServeTLS`: a server with no timeouts); "+
-			"`coverage` names them, the excluded PRAC-004 with its reason, "+
+			"`http.ListenAndServe`/`ListenAndServeTLS`: a server with no timeouts). TypeScript (.ts, .tsx): PRAC-003 (`any` "+
+			"in a type position), PRAC-009 (`useEffect` from \"react\" with no dependency array), PRAC-010 (an async "+
+			"callback passed to `.forEach`), PRAC-011 (`fetch` with no `signal` in its options), PRAC-012 (`.catch` with an "+
+			"empty handler), PRAC-013 (a JSX `key` that is the `.map` callback's index), PRAC-014 (`process.env.X!`). "+
+			"A finding states the fact its check established and, where it cannot see something (a receiver's type, a "+
+			"check made elsewhere), says so; judging it is yours. "+
+			"`coverage` names the rules, the excluded ones with their reason (Go's PRAC-004), "+
 			"each rule's limits, and which source classified test paths. Input: {root, language, changed_files?}. "+
 			"`measured: false` — with `note` saying which, a null `score` and null `counts` — is NEVER a clean result: the "+
-			"language has no practice rules yet (every language but Go), there is no file with the provider's extensions under "+
+			"language has no practice rules yet, there is no file with the provider's extensions under "+
 			"root or changed_files named none, `sensors.practices.enabled: false` is set in .codefit.yaml, or no file in scope "+
-			"was analysed (each failed to parse or carries the generated-code header). A file that does not parse is listed in "+
-			"`parse_incomplete` (reason `parse_error`, with its line) and the run continues; files under `testdata` and "+
-			"generated files are not checked and are counted in `skipped`. A finding on a test or example path is info. "+
+			"was analysed (each was generated, over the 1 MiB per-file bound, or failed to parse). Go: a file that does not "+
+			"parse is listed in `parse_incomplete` (reason `parse_error`) and no rule ran on it. TypeScript: a file the parser "+
+			"read only in part is listed in `parse_incomplete` with the reason and first affected line, keeps its findings, and "+
+			"`parse_status_reported` is true. What the walk skips is counted in `skipped`, per language (Go: `testdata`; "+
+			"TypeScript: `.d.ts` files, a `.next` build directory, generated files, and JavaScript-family files in "+
+			"`unread_related_extensions`). A finding on a test or example path is info. "+
 			"Practices never blocks and needs no consent, and codefit-scan-all does NOT run these rules yet. Findings come in "+
 			"the order `budget.ordering` states; a response over its byte `budget` withholds the tail and says how many "+
-			"(`budget.withheld`), while `counts` (per rule and per severity) and `score` always cover every finding. Each "+
+			"(`budget.withheld`), while `counts` (per rule and per severity) and `score` always cover every finding; growing "+
+			"lists are capped at 20 with a `…_withheld` count. Each "+
 			"finding is marked `known` or `new` against .codefit-baseline, which this tool reads and never writes.",
 		HandleCheckPractices)
 

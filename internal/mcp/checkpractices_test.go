@@ -15,6 +15,8 @@ import (
 	"github.com/codefit-cli/codefit/internal/core/baseline"
 	"github.com/codefit-cli/codefit/internal/core/findings"
 	"github.com/codefit-cli/codefit/internal/mcp"
+	"github.com/codefit-cli/codefit/internal/providers"
+	"github.com/codefit-cli/codefit/internal/providers/registry"
 )
 
 // These tests drive codefit-check-practices through the REAL server
@@ -126,28 +128,54 @@ func assertGoCoverage(t *testing.T, c mcp.PracticesCoverage, wantSource string) 
 	}
 }
 
-// TC9 + TC13: a registered language with no practice rules (TypeScript at S3)
-// answers measured: false with the note, through its alias too, and never a
-// clean result — even over a project full of its files.
-func TestCheckPractices_TypeScriptIsNotMeasured(t *testing.T) {
+// TC9 + TC13 + TC42: a registered language with no practice rules answers
+// measured: false with the note, through its alias too, and never a clean
+// result — even over a project full of its files. No registered language is in
+// that state since slice S4, so the entry is SYNTHETIC: the real TypeScript
+// provider with its practices declaration emptied, under a name and an alias no
+// language takes, put in front of the registry for this test only.
+func TestCheckPractices_LanguageWithNoRulesIsNotMeasured(t *testing.T) {
+	ts, ok := registry.ByName("typescript")
+	if !ok {
+		t.Fatal("typescript is not registered")
+	}
+	withEntry(t, registry.Entry{
+		Canonical: synthLanguage,
+		Aliases:   []string{"synth"},
+		New: func(h []string) providers.LanguageProvider {
+			return noPracticesRules{LanguageProvider: ts.New(h)}
+		},
+		Exposure: registry.Exposure{SecurityScan: true, SurfaceTools: true, InitDetect: true},
+	})
 	ctx, session := connect(t)
 	root := writeProj(t, map[string]string{"src/a.ts": "export const a: any = 1;\nconsole.log(a);\n"})
-	for _, lang := range []string{"typescript", "ts"} {
+	for _, lang := range []string{synthLanguage, "synth"} {
 		t.Run(lang, func(t *testing.T) {
 			top := rawAnswer(t, ctx, session, map[string]any{"root": root, "language": lang})
-			assertNotMeasured(t, top, "codefit has no practice rules for typescript yet")
+			assertNotMeasured(t, top, "codefit has no practice rules for "+synthLanguage+" yet")
 			resp := checkPractices(t, ctx, session, map[string]any{"root": root, "language": lang})
-			if resp.Language != "typescript" {
-				t.Errorf("language = %q, want the canonical typescript", resp.Language)
+			if resp.Language != synthLanguage {
+				t.Errorf("language = %q, want the canonical %s", resp.Language, synthLanguage)
 			}
 			if len(resp.Coverage.Rules) != 0 || resp.Coverage.PathClassification == "" {
-				t.Errorf("coverage for typescript = %+v, want no rules and a classification source", resp.Coverage)
+				t.Errorf("coverage = %+v, want no rules and a classification source", resp.Coverage)
 			}
 			if resp.Scope != nil {
 				t.Errorf("no walk ran, so there is no scope block; got %+v", resp.Scope)
 			}
 		})
 	}
+}
+
+// noPracticesRules is a real provider whose practices declaration is emptied.
+type noPracticesRules struct {
+	providers.LanguageProvider
+}
+
+func (n noPracticesRules) Capability() providers.Capability {
+	c := n.LanguageProvider.Capability()
+	c.Practices = providers.RuleSet{}
+	return c
 }
 
 // An unregistered language is a tool error worded like the other tools'.
@@ -169,7 +197,7 @@ func TestCheckPractices_NothingAuditable(t *testing.T) {
 		assertNotMeasured(t, top, "There is no file with the go provider's extensions (.go) under root")
 		resp := checkPractices(t, ctx, session, map[string]any{"root": root, "language": "go"})
 		assertGoCoverage(t, resp.Coverage, "provider defaults")
-		if resp.Skipped == nil || resp.Skipped.Testdata != 1 {
+		if resp.Skipped == nil || resp.Skipped.Testdata == nil || *resp.Skipped.Testdata != 1 {
 			t.Errorf("the testdata file must be counted as skipped; got %+v", resp.Skipped)
 		}
 	})
@@ -253,7 +281,7 @@ func TestCheckPractices_MeasuredRun(t *testing.T) {
 	if resp.Scope == nil || resp.Scope.Mode != mcp.ScopeModeFull || resp.Scope.Audited != 3 || resp.Scope.AuditableTotal != 3 {
 		t.Errorf("scope = %+v, want full, 3 of 3 (the generated file is opened)", resp.Scope)
 	}
-	if resp.Skipped == nil || resp.Skipped.Testdata != 1 || resp.Skipped.Generated != 1 ||
+	if resp.Skipped == nil || resp.Skipped.Testdata == nil || *resp.Skipped.Testdata != 1 || resp.Skipped.Generated != 1 ||
 		!slices.Equal(resp.Skipped.GeneratedFiles, []string{"gen/gen.go"}) || resp.Skipped.Note == "" {
 		t.Errorf("skipped = %+v, want testdata 1, generated [gen/gen.go], a note", resp.Skipped)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -479,6 +480,13 @@ func firstSchemaPath(info ProjectInfo) string {
 	return filepath.ToSlash(info.SchemaPaths[0])
 }
 
+// practicesEntries is the registry table practicesFacts reads: registry.All,
+// the one table. It is a variable only so a test can add a SYNTHETIC entry — a
+// language with no practice rules, a state no registered language is in since
+// slice S4 — without ever adding a fake language to the real registry
+// (export_test.go).
+var practicesEntries = registry.All
+
 // practicesFacts derives what the skill says about codefit-check-practices from
 // the registry: the rule ids it runs for language (empty when its entry does not
 // set PracticesCheck or its provider declares no practices rule — the same two
@@ -498,11 +506,15 @@ func practicesFacts(language string) (rules, languages string) {
 		}
 		return strings.Join(q, ", ")
 	}
-	if e, ok := registry.ByName(language); ok {
-		rules = quote(runs(e))
+	entries := practicesEntries()
+	for _, e := range entries {
+		if e.Canonical == language || slices.Contains(e.Aliases, language) {
+			rules = quote(runs(e))
+			break
+		}
 	}
 	var langs []string
-	for _, e := range registry.All() {
+	for _, e := range entries {
 		if len(runs(e)) > 0 {
 			langs = append(langs, e.Canonical)
 		}
