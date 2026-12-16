@@ -110,7 +110,8 @@ whether the pattern matches and the metavariable bindings, as before.
   `NamedDescendantForByteRange`, `DescendantForPointRange`, `NamedDescendantForPointRange`,
   `NodeAtByte`, `NamedNodeAtByte`, `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`,
   `GotoPrevSibling`, `GotoFirstNamedChild`, `GotoLastNamedChild`, `GotoNextNamedSibling`,
-  `GotoPrevNamedSibling`, `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `NewTreeCursor`,
+  `GotoPrevNamedSibling`, `GotoFirstChildForByte`, `GotoFirstChildForPoint`,
+  `DescendantForUTF16Range`, `NamedDescendantForUTF16Range`, `NewTreeCursor`,
   `NewTreeCursorFromTree`, `TreeCursor`, `Walk`, `NewQuery` or `NewQueryWithOptions` is used
   anywhere but in an allowlist keyed by file, function and name, whose every entry carries its
   written reason: the `syntax.Node` adapter (`node.go`), the accessor itself, the parse-status
@@ -118,22 +119,44 @@ whether the pattern matches and the metavariable bindings, as before.
   that a comment cannot hide anything from) and the anonymous-token check (`practices.go`
   `hasToken`, which keeps only unnamed children, and a comment is named). The lock also fails
   when an allowlist entry no longer exists.
-  - **How the list is derived.** Reflection over the real `*ts.Node`, `*ts.TreeCursor`,
-    `*ts.BoundTree` and `syntax.Node` lists every exported method whose name contains `Child`,
-    `Sibling`, `Descendant`, `NodeAt`, `Goto` or `Cursor`; each is either locked or declared
-    not locked with its reason (`ChildByField`, `ChildByFieldName`, `GotoChildByFieldID`,
-    `GotoChildByFieldName`: field reads, which never return a comment; `GotoParent`: a comment
-    is never a parent; `PreGotoState`: a parser state, not a navigation). Package functions
-    cannot be enumerated by reflection; the locked ones were read from the gotreesitter v0.54.0
-    source and the test references each, so a rename breaks its build.
+  - **How the list is derived.** Reflection over the real `*ts.Node`, `*ts.Tree`,
+    `*ts.TreeCursor`, `*ts.BoundTree` and `syntax.Node` lists every exported method whose name
+    contains `Child`, `Sibling`, `Descendant`, `NodeAt`, `Goto` or `Cursor`, or that returns a
+    node; each is either locked or declared not locked with its reason (`ChildByField`,
+    `ChildByFieldName`, `GotoChildByFieldID`, `GotoChildByFieldName`: field reads, see A4;
+    `Parent`, `GotoParent`: a comment is never a parent; `RootNode`, `RootNodeWithOffset`: the
+    root is never a comment; `CurrentNode`: a cursor is built only by a locked constructor and
+    moves only by locked moves; `PreGotoState`: a parser state, not a navigation). These five
+    are every type of the gotreesitter v0.54.0 root package with a method that returns a node,
+    plus the provider's interface. Two exported structs carry a node in a field instead:
+    `QueryCapture`, reachable only through a `Query`, whose constructors are locked, and
+    `Injection`, reachable only through an `InjectionParser`, which is neither reflected nor
+    locked (the package uses none). Other packages of the module are not reflected. Package
+    functions cannot be enumerated by reflection; the locked ones were read from the source and
+    the test references each, so a rename breaks its build.
   - **What the lock does not see.** It matches by name. A read that reaches a child without
     any of those names — a helper defined in another package, for example — passes it.
   - **Attack-round finding.** The first version matched only `NamedChild` and
     `NamedChildCount`, while the docs said a read "any other way" fails. An independent
     verifier proved that `Child`, `ChildCount`, `Children`, the sibling reads, a cursor and a
-    descendant lookup passed it. The lock was widened and the docs now name the list.
-- **A4 — Field reads are not affected.** `ChildByField` returns the field's node; a comment never
-  carries a field name (measured: `const x /*c*/ = 1` gives `value` = `1`).
+    descendant lookup passed it. The lock was widened and the docs now name the list. The
+    recheck found the two `*ts.Tree` lookups by UTF-16 range still passing (`*ts.Tree` was not
+    reflected); it is now, and so is every method that returns a node.
+- **A4 — Field reads are not locked, and a comment CAN carry a field.** `ChildByField` returns
+  the field's node. In most shapes a comment carries no field (`const x /*c*/ = 1` gives
+  `value` = `1`), but in a class field with a modifier — `private t /*c*/ = 1`,
+  `static t /*c*/ = 1`, `abstract t /*c*/ : string`, even `private t = /*c*/ 1` — the parser
+  gives the comment the field `value`, so a `value` read on `public_field_definition` returns
+  the comment; without a modifier it does not. Measured: that is the only parent type and
+  field where a comment carried a field, zero over 13,380 comment nodes of corpora A–D and the
+  repository's TypeScript test data, and one shape family in the synthetic probes. The
+  provider has 146 field reads with a literal name (117 through `field()`, 29 through the
+  practices `field`, 8 direct `ChildByField`); the 12 that read `value` are on
+  `variable_declarator` (7), `pair` (3) or `pair_pattern` (2), each checked by type at its
+  site, so none reads `public_field_definition`. A test pins the parser fact
+  (`TestFieldRead_AModifiedClassFieldGivesItsCommentTheValueField`); a future `value` read on a
+  class field must handle it. **Found by the independent verifier**; the first version of this
+  rule said a comment never carries a field name.
 - **S7 — A commented-out guard is not a guard.** `@UseGuards(/* AuthGuard */)` reports
   `known_authz_detected=false`, as `@UseGuards()` does.
 - **Snippets keep the comment.** A surface item's snippet is the source's first line, comments

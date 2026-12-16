@@ -1741,13 +1741,21 @@ exists to prevent — so they get their own answer
   named `Child`, `ChildCount`, `Children`, `NamedChild`, `NamedChildCount`,
   `FieldNameForChild`, `NextSibling`, `PrevSibling`, `DescendantForByteRange`,
   `NamedDescendantForByteRange`, `DescendantForPointRange`, `NamedDescendantForPointRange`,
-  `NodeAtByte`, `NamedNodeAtByte`, `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`,
+  `NodeAtByte`, `NamedNodeAtByte`, `DescendantForUTF16Range`, `NamedDescendantForUTF16Range`,
+  `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`,
   `GotoPrevSibling`, `GotoFirstNamedChild`, `GotoLastNamedChild`, `GotoNextNamedSibling`,
   `GotoPrevNamedSibling`, `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `NewTreeCursor`,
   `NewTreeCursorFromTree`, `TreeCursor`, `Walk`, `NewQuery` or `NewQueryWithOptions` (the list
-  is checked against the real node API by reflection). The match is by name: a read that
-  reaches a child without any of those names, such as a helper defined in another package, is
-  not seen by the test. **A commented-out guard is no guard:** `@UseGuards(/* AuthGuard */)`
+  is checked by reflection against every method of the parser's node, tree, tree-cursor and
+  bound-tree types, and the provider's node interface, whose name names a child, sibling,
+  descendant, node position, cursor move or cursor, or that returns a node). The match is by
+  name: a read that reaches a child without any of those names, such as a helper defined in
+  another package, is not seen by the test. Field reads are not locked, and a field read CAN
+  return a comment: in a class field with a modifier (`private t /*c*/ = 1`) the parser gives
+  the comment the field `value` of `public_field_definition`. That is the only such parent
+  type and field measured (none over 13,380 comment nodes of four real projects and the
+  repository's test data); the provider's 12 reads of `value` are on `variable_declarator`,
+  `pair` and `pair_pattern`, never on a class field. **A commented-out guard is no guard:** `@UseGuards(/* AuthGuard */)`
   reports `known_authz_detected=false`, as `@UseGuards()` does (it reported `true`). The
   best-practice checks read through the same accessor, so they now leave out `html_comment`
   too (they already left out `comment`). A surface item's snippet still quotes the source,

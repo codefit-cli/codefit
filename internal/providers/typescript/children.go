@@ -30,15 +30,21 @@ import (
 // in lockedChildReads (children_lock_test.go): Child, ChildCount, Children,
 // NamedChild, NamedChildCount, FieldNameForChild, NextSibling, PrevSibling,
 // DescendantForByteRange, NamedDescendantForByteRange, DescendantForPointRange,
-// NamedDescendantForPointRange, NodeAtByte, NamedNodeAtByte, the ten TreeCursor
+// NamedDescendantForPointRange, NodeAtByte, NamedNodeAtByte,
+// DescendantForUTF16Range, NamedDescendantForUTF16Range, the ten TreeCursor
 // Goto moves to a child or a sibling, NewTreeCursor, NewTreeCursorFromTree,
 // TreeCursor, Walk, NewQuery and NewQueryWithOptions. The match is by selector
 // name. A read the lock cannot see is one that reaches a child without any of
 // those names, for example through a helper defined in another package.
 //
-// What it does not change: field reads (ChildByField) never return a comment,
-// because a comment carries no field name; a snippet or a bound text is still
-// the source slice, comments included.
+// What it does not change: field reads (ChildByField) are not locked and do
+// not go through the accessor, and a field read CAN return a comment: in a
+// class field with a modifier (`private t /*c*/ = 1`) the parser gives the
+// comment the field `value` of public_field_definition
+// (TestFieldRead_AModifiedClassFieldGivesItsCommentTheValueField). No field
+// read of this package reads `value` on that node type: its `value` reads are
+// on variable_declarator, pair and pair_pattern, checked by type at each site.
+// A snippet or a bound text is still the source slice, comments included.
 
 // codeNamedChildren returns n's named children with comments left out, in
 // order. It is the one loop; every other reader delegates to it.

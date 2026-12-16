@@ -124,9 +124,12 @@ All notable changes to codefit are documented here. The format is based on
   class or method guard (a comment between two decorators), lost an IDOR, over-fetching or
   N+1 item, or flipped `awaited_in_loop` or `authz_result_used`. Every named-child read of
   the TypeScript provider now goes through one accessor that leaves comments out. A test
-  flags, by method name, every child, sibling, cursor and position lookup of the node API
-  that production code calls outside a short allowlist with written reasons; the names are
-  listed under `ts.comments-and-unmatched-forms`. `@UseGuards(/* AuthGuard */)` now reports `known_authz_detected=false`, as
+  flags, by method name, the child, sibling, cursor and position lookups of the parser's
+  node, tree, tree-cursor and bound-tree types and of the provider's node interface that
+  production code calls outside a short allowlist with written reasons; the names are listed
+  under `ts.comments-and-unmatched-forms`. Field reads are not locked: a comment after the
+  name of a class field with a modifier takes the field `value`, and no provider read of
+  `value` is on a class field. `@UseGuards(/* AuthGuard */)` now reports `known_authz_detected=false`, as
   `@UseGuards()` does; it reported `true`, counting the commented-out guard as a guard. The
   TypeScript practice checks read through the same accessor, so they now also leave out
   `html_comment` nodes.

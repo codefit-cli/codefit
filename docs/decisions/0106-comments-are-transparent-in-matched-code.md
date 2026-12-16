@@ -46,14 +46,31 @@ nothing.
    `DescendantForPointRange`, `NamedDescendantForPointRange`, `NodeAtByte`, `NamedNodeAtByte`,
    `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`, `GotoPrevSibling`,
    `GotoFirstNamedChild`, `GotoLastNamedChild`, `GotoNextNamedSibling`, `GotoPrevNamedSibling`,
-   `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `NewTreeCursor`, `NewTreeCursorFromTree`,
+   `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `DescendantForUTF16Range`,
+   `NamedDescendantForUTF16Range`, `NewTreeCursor`, `NewTreeCursorFromTree`,
    `TreeCursor`, `Walk`, `NewQuery` or `NewQueryWithOptions`. A second test derives that list
-   from the real node API by reflection over `*ts.Node`, `*ts.TreeCursor`, `*ts.BoundTree` and
-   `syntax.Node`, so a method the library adds fails until it is decided. The match is by
+   from the real node API by reflection over `*ts.Node`, `*ts.Tree`, `*ts.TreeCursor`,
+   `*ts.BoundTree` and `syntax.Node` — every method whose name contains `Child`, `Sibling`,
+   `Descendant`, `NodeAt`, `Goto` or `Cursor`, or that returns a node — so a method the library
+   adds fails until it is decided. Those four library types are every type of the gotreesitter
+   v0.54.0 root package with a method that returns a node. Two exported structs carry a node
+   in a field instead: `QueryCapture`, reachable only through a `Query`, whose constructors are
+   locked, and `Injection`, reachable only through an `InjectionParser`, which is neither
+   reflected nor locked. Other packages of the module are not reflected. The match is by
    name: a read through a helper in another package is not seen. The first version of this
    lock matched only `NamedChild` and `NamedChildCount`; an independent verifier proved that
    `Child`, `ChildCount`, `Children`, the sibling reads, a cursor and a descendant lookup
-   passed it, and the lock was widened in the same change.
+   passed it, and a recheck proved the same for the `*ts.Tree` lookups by UTF-16 range; the
+   lock was widened both times in the same change.
+   **Field reads are not locked, and they CAN return a comment.** In a class field with a
+   modifier (`private t /*c*/ = 1`, `static`, `abstract`, `readonly`) the parser gives the
+   comment the field `value` of `public_field_definition`; without a modifier it does not. It
+   is the only parent type and field measured where a comment carries a field (none over
+   13,380 comment nodes of corpora A–D and the repository's TypeScript test data). The
+   provider's 146 field reads include 12 of `value`, all on `variable_declarator`, `pair` or
+   `pair_pattern` and type-checked at each site, so none reads that node today; a test pins the
+   parser fact for whoever adds one. An earlier draft of this ADR said a comment never carries
+   a field name; the independent verifier disproved it.
 4. **One definition of a comment.** `ruleengine.IsCommentType` is exported and the provider's
    accessor calls it, so a rule and a surface query never disagree on what is code. The names
    are JS/TS grammar facts living in the core, the same call the matcher already makes for

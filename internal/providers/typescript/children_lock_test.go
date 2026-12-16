@@ -37,11 +37,19 @@ import (
 // back, count or position a comment. How the list was derived, and how it is
 // kept true (TestChildrenLock_TheLockedListIsTheRealAPI):
 //
-//   - Reflection over the real types *ts.Node, *ts.TreeCursor, *ts.BoundTree
-//     and the syntax.Node interface lists every exported method whose name
-//     contains Child, Sibling, Descendant, NodeAt, Goto or Cursor. Each one is
-//     either in this list or in notLockedChildReads with its reason; a method
-//     the library adds in an upgrade fails the test until someone decides.
+//   - Reflection over the real types *ts.Node, *ts.Tree, *ts.TreeCursor,
+//     *ts.BoundTree and the syntax.Node interface lists every exported method
+//     whose name contains Child, Sibling, Descendant, NodeAt, Goto or Cursor, or
+//     that returns a node (*ts.Node, []*ts.Node, syntax.Node, []syntax.Node).
+//     Each one is either in this list or in notLockedChildReads with its
+//     reason; a method the library adds in an upgrade fails the test until
+//     someone decides. These four are every exported type of the gotreesitter
+//     v0.54.0 root package with a method that returns a node (read from its
+//     source). Two exported structs carry a node in a field instead:
+//     QueryCapture, reachable only through a Query, whose constructors are
+//     locked below, and Injection, reachable only through an InjectionParser,
+//     which is neither reflected nor locked (the package uses none). Other
+//     packages of the gotreesitter module are not reflected.
 //   - Package-level functions cannot be enumerated by reflection. The ones
 //     here (cursor constructors, the tree walker, query constructors) were read
 //     from the gotreesitter v0.54.0 source; the test references each one, so a
@@ -55,6 +63,9 @@ var lockedChildReads = []string{
 	// falls inside one.
 	"DescendantForByteRange", "NamedDescendantForByteRange", "DescendantForPointRange",
 	"NamedDescendantForPointRange", "NodeAtByte", "NamedNodeAtByte",
+	// *ts.Tree: the same lookups by UTF-16 position (NodeAtByte and
+	// NamedNodeAtByte above also exist on *ts.Tree).
+	"DescendantForUTF16Range", "NamedDescendantForUTF16Range",
 	// *ts.TreeCursor: every move to a child or a sibling.
 	"GotoFirstChild", "GotoLastChild", "GotoNextSibling", "GotoPrevSibling", "GotoFirstNamedChild",
 	"GotoLastNamedChild", "GotoNextNamedSibling", "GotoPrevNamedSibling", "GotoFirstChildForByte",
@@ -79,15 +90,27 @@ var lockedPackageFuncs = map[string]any{
 	"NewQueryWithOptions":   ts.NewQueryWithOptions,
 }
 
-// notLockedChildReads are the methods the reflection filter finds that cannot
-// hand back a comment, each with its reason.
+// notLockedChildReads are the methods the reflection filter finds that are
+// not locked, each with its reason.
 var notLockedChildReads = map[string]string{
-	"ChildByField": "syntax.Node and *ts.BoundTree: a field read; a comment carries no field name, so " +
-		"it is never returned (measured on the real parser).",
-	"ChildByFieldName": "*ts.Node: the same field read as ChildByField.",
-	"GotoChildByFieldID": "*ts.TreeCursor: moves to a field child; a comment carries no field, so the " +
-		"cursor never lands on one.",
+	"ChildByField": "syntax.Node and *ts.BoundTree: a field read. NOT because a comment never carries a " +
+		"field: in a class field with a modifier (`private t /*c*/ = 1`) the parser gives the comment the " +
+		"field `value`, so a `value` read on public_field_definition returns the comment " +
+		"(TestFieldRead_AModifiedClassFieldGivesItsCommentTheValueField). Field reads are not locked " +
+		"because every production field read of `value` is on variable_declarator, pair or pair_pattern " +
+		"(type-checked at each site), never on public_field_definition, and that is the only parent type " +
+		"and field where a comment carried a field in the synthetic shapes of the spec; over 13,380 comment " +
+		"nodes of corpora A-D and the repository's TypeScript test data none did.",
+	"ChildByFieldName": "*ts.Node: the same field read as ChildByField, with the same limit.",
+	"GotoChildByFieldID": "*ts.TreeCursor: a field move, with the same limit as ChildByField; the package " +
+		"builds no cursor (the constructors are locked).",
 	"GotoChildByFieldName": "*ts.TreeCursor: the same field move as GotoChildByFieldID.",
+	"Parent":               "*ts.Node: moves up. A comment has no children, so no node's parent is a comment.",
+	"RootNode": "*ts.Tree and *ts.BoundTree: the root, which is the program node (or an ERROR node when " +
+		"the parse stops), never a comment.",
+	"RootNodeWithOffset": "*ts.Tree: the same root as RootNode.",
+	"CurrentNode": "*ts.TreeCursor: the node the cursor is on; a cursor is built only by a locked " +
+		"constructor and reaches a child only by a locked move.",
 	"GotoParent": "*ts.TreeCursor: moves up. A comment has no children, so no node's parent is a " +
 		"comment and the cursor never lands on one going up.",
 	"PreGotoState": "*ts.Node: a parser state id, not a navigation; the filter matches it only because " +
@@ -189,25 +212,39 @@ func TestChildrenLock_EveryChildReadGoesThroughTheAccessor(t *testing.T) {
 func TestChildrenLock_TheLockedListIsTheRealAPI(t *testing.T) {
 	types := []reflect.Type{
 		reflect.TypeOf((*ts.Node)(nil)),
+		reflect.TypeOf((*ts.Tree)(nil)),
 		reflect.TypeOf((*ts.TreeCursor)(nil)),
 		reflect.TypeOf((*ts.BoundTree)(nil)),
 		reflect.TypeOf((*syntax.Node)(nil)).Elem(),
+	}
+	nodeOut := map[reflect.Type]bool{
+		reflect.TypeOf((*ts.Node)(nil)):            true,
+		reflect.TypeOf([]*ts.Node(nil)):            true,
+		reflect.TypeOf((*syntax.Node)(nil)).Elem(): true,
+		reflect.TypeOf([]syntax.Node(nil)):         true,
 	}
 	locked := map[string]bool{}
 	for _, m := range lockedChildReads {
 		locked[m] = true
 	}
 	real := map[string]bool{}
+	surfaced := map[string]bool{} // the methods the filter flags
 	for _, typ := range types {
 		for i := 0; i < typ.NumMethod(); i++ {
-			name := typ.Method(i).Name
+			m := typ.Method(i)
+			name := m.Name
 			real[name] = true
-			if !childAPIName.MatchString(name) {
+			handsOutANode := false
+			for o := 0; o < m.Type.NumOut(); o++ {
+				handsOutANode = handsOutANode || nodeOut[m.Type.Out(o)]
+			}
+			if !childAPIName.MatchString(name) && !handsOutANode {
 				continue
 			}
+			surfaced[name] = true
 			if _, skip := notLockedChildReads[name]; !locked[name] && !skip {
 				t.Errorf("%s.%s can reach a child, a sibling or a cursor: add it to lockedChildReads, or to "+
-					"notLockedChildReads with the reason it never returns a comment", typ, name)
+					"notLockedChildReads with its written reason", typ, name)
 			}
 		}
 	}
@@ -221,8 +258,10 @@ func TestChildrenLock_TheLockedListIsTheRealAPI(t *testing.T) {
 		}
 	}
 	for name := range notLockedChildReads {
-		if !real[name] {
-			t.Errorf("notLockedChildReads names %q, which is not a method of the node API", name)
+		// A not-locked entry the filter does not flag is a ghost: the filter
+		// went blind to it, or it left the API.
+		if !surfaced[name] {
+			t.Errorf("notLockedChildReads names %q, which the filter no longer flags on the node API", name)
 		}
 	}
 }
@@ -240,6 +279,8 @@ func TestChildrenLock_TheScanFindsEveryLockedRead(t *testing.T) {
 		"prevSibling": "n.PrevSibling()",
 		"cursor":      "ts.NewTreeCursor(n, nil).GotoFirstChild()",
 		"descendant":  "n.NamedDescendantForByteRange(0, 1)",
+		"treeNamed":   "t.NamedDescendantForUTF16Range(1, 2)",
+		"tree":        "t.DescendantForUTF16Range(1, 2)",
 	}
 	dir := t.TempDir()
 	var src strings.Builder

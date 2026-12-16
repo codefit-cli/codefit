@@ -108,3 +108,35 @@ func TestPracticesNamedChildren_IsTheSameAccessor(t *testing.T) {
 		t.Fatalf("practices namedChildren returned %d children, want a and b", len(got))
 	}
 }
+
+// TestFieldRead_AModifiedClassFieldGivesItsCommentTheValueField pins a parser
+// fact the field reads live with (spec, rule A4): in a class field with a
+// modifier, a comment after the name takes the field `value`, so a `value`
+// read on public_field_definition returns the comment. Without a modifier it
+// does not. No production field read of `value` is on public_field_definition;
+// if one is added, this is the shape it must handle.
+func TestFieldRead_AModifiedClassFieldGivesItsCommentTheValueField(t *testing.T) {
+	cases := []struct {
+		src, want string
+	}{
+		{`class A { private apiToken /*c*/ = "x"; }`, "comment"},
+		{`class A { static t /*c*/ = 1; }`, "comment"},
+		{`class A { private t = /*c*/ 1; }`, "comment"},
+		{`abstract class A { abstract t /*c*/ : string; }`, "comment"},
+		{`class A { apiToken /*c*/ = "x"; }`, "string"},
+		{`class A { private apiToken = "x"; }`, "string"},
+	}
+	for _, tc := range cases {
+		pf := firstOfType(parseForChildren(t, "x.ts", tc.src), "public_field_definition")
+		if pf == nil {
+			t.Fatalf("%q: no public_field_definition", tc.src)
+		}
+		got := "nil"
+		if v := pf.ChildByField("value"); v != nil {
+			got = v.Type()
+		}
+		if got != tc.want {
+			t.Errorf("%q: field value is %s, want %s", tc.src, got, tc.want)
+		}
+	}
+}
