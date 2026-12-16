@@ -317,6 +317,33 @@ func TestCommentSurface_QueryFilterSeesThroughComments(t *testing.T) {
 	}
 }
 
+// TestCommentSurface_HTMLCommentBetweenSignatureAndBodyHidesTheHandler pins a
+// declared limit: an html_comment is transparent only inside a child list. One
+// between a function's signature and its body splits the function into a
+// function_signature and a separate statement_block, so the Next.js handler is
+// not enumerated, and the parse is still reported complete. HTML-like comments
+// are not legal in ES modules (ECMA-262 Annex B.1.1).
+func TestCommentSurface_HTMLCommentBetweenSignatureAndBodyHidesTheHandler(t *testing.T) {
+	const sig = "export async function GET(req: Request, { params }: { params: { id: string } })"
+	const body = "{\n  const u = await prisma.user.findUnique({ where: { id: params.id } });\n  return Response.json(u);\n}\n"
+	p := typescript.New()
+	control, err := p.AnalyzeFile(providers.SourceFile{Path: nextRoute, Content: []byte(sig + " " + body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(control.Surface) == 0 {
+		t.Fatal("control: the handler without the comment must be enumerated")
+	}
+	split, err := p.AnalyzeFile(providers.SourceFile{Path: nextRoute, Content: []byte(sig + "\n<!-- c\n" + body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(split.Surface) != 0 || !split.Parse.Complete {
+		t.Errorf("NOT SEEN (declared): want no surface and a complete parse, got %d items, complete=%t",
+			len(split.Surface), split.Parse.Complete)
+	}
+}
+
 // TestCommentSurface_NonCommentFormsStillUnseen pins forms that are NOT
 // comments and still hide a route, each with its reason (declared, not fixed by
 // this change).

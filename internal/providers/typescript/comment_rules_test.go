@@ -174,6 +174,43 @@ var commentNegativeRows = []commentRuleCase{
 		why: "NOT SEEN: same as the row above, with a newline"},
 	{label: "a syntax error in the call", src: `db.query("SELECT * FROM t WHERE id = " + id;`,
 		why: "NOT SEEN: the tree holds an ERROR node where the arguments should be"},
+
+	// ---- a line break right after `new` (declared, not fixed) ------------------
+	{label: "a line comment right after new", src: "const f = new // c\nFunction(code);",
+		why: "NOT SEEN: the grammar ends the declaration at the line break after `new`, reads `new` as an " +
+			"identifier and Function(code) as a plain call, and the parse is still reported complete " +
+			"(TestCommentRules_LineBreakAfterNewIsReportedComplete). The line break is the cause, not the " +
+			"comment: the next row has no comment"},
+	{label: "a line break right after new, no comment", src: "const f = new\nFunction(code);",
+		why: "NOT SEEN: the same misparse as the row above"},
+	{label: "a block comment spanning a line after new is still seen", src: "const f = new /* c\n */ Function(code);",
+		want: "SEC-014", why: "control: a block comment keeps the new_expression, and the matcher skips it"},
+
+	// ---- HTML-like comments (declared, not fixed) -------------------------------
+	{label: "an html comment line inside the arguments is seen", src: "const h = crypto.createHash(\n<!-- c\n\"md5\");",
+		want: "SEC-053", why: "control: at the start of a line inside a child list the parser yields an " +
+			"html_comment node, and the matcher skips it"},
+	{label: "<!-- in the middle of a line is operators", src: "const h = crypto.createHash(\"md5\" <!-- c\n);",
+		why: "NOT SEEN: not at the start of a line, `<!--` parses as `<`, `!` and `--`, so the argument is a " +
+			"binary_expression, not the string the pattern declares. HTML-like comments are not legal in ES " +
+			"modules (ECMA-262 Annex B.1.1)"},
+}
+
+// TestCommentRules_LineBreakAfterNewIsReportedComplete pins the part of the
+// `new` limit a reader cannot see in the findings: the parse status says the
+// tree covers the whole file, so nothing tells the agent a construct was lost.
+func TestCommentRules_LineBreakAfterNewIsReportedComplete(t *testing.T) {
+	p := typescript.New()
+	for _, src := range []string{"const f = new // c\nFunction(code);", "const f = new\nFunction(code);"} {
+		fa, err := p.AnalyzeFile(providers.SourceFile{Path: "app/x/route.ts", Content: []byte(src)})
+		if err != nil {
+			t.Fatalf("analyze: %v", err)
+		}
+		if len(fa.Findings) != 0 || !fa.Parse.Complete {
+			t.Errorf("%q: findings=%d complete=%t, want 0 findings and a complete parse (declared limit)",
+				src, len(fa.Findings), fa.Parse.Complete)
+		}
+	}
 }
 
 func runCommentRuleCase(t *testing.T, p *typescript.Provider, tc commentRuleCase) {

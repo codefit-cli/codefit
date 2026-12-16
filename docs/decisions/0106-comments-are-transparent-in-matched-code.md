@@ -39,8 +39,21 @@ nothing.
    leaves the same two types out. The practice checks' existing `namedChildren` delegates to it,
    and so does the `"use server"` prologue scan; every positional read, count, `await` unwrap,
    sibling scan, full collection, the fallback of `field()` and the tree walks go through it. A
-   `go/ast` test fails when production code in the package reads named children any other way,
-   with an allowlist of two files whose every entry carries its reason.
+   `go/ast` test fails when production code in the package calls, outside an allowlist whose
+   every entry carries its reason, a method or function named `Child`, `ChildCount`,
+   `Children`, `NamedChild`, `NamedChildCount`, `FieldNameForChild`, `NextSibling`,
+   `PrevSibling`, `DescendantForByteRange`, `NamedDescendantForByteRange`,
+   `DescendantForPointRange`, `NamedDescendantForPointRange`, `NodeAtByte`, `NamedNodeAtByte`,
+   `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`, `GotoPrevSibling`,
+   `GotoFirstNamedChild`, `GotoLastNamedChild`, `GotoNextNamedSibling`, `GotoPrevNamedSibling`,
+   `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `NewTreeCursor`, `NewTreeCursorFromTree`,
+   `TreeCursor`, `Walk`, `NewQuery` or `NewQueryWithOptions`. A second test derives that list
+   from the real node API by reflection over `*ts.Node`, `*ts.TreeCursor`, `*ts.BoundTree` and
+   `syntax.Node`, so a method the library adds fails until it is decided. The match is by
+   name: a read through a helper in another package is not seen. The first version of this
+   lock matched only `NamedChild` and `NamedChildCount`; an independent verifier proved that
+   `Child`, `ChildCount`, `Children`, the sibling reads, a cursor and a descendant lookup
+   passed it, and the lock was widened in the same change.
 4. **One definition of a comment.** `ruleengine.IsCommentType` is exported and the provider's
    accessor calls it, so a rule and a surface query never disagree on what is code. The names
    are JS/TS grammar facts living in the core, the same call the matcher already makes for

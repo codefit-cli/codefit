@@ -1349,6 +1349,10 @@ The ones most worth revisiting first, by user impact:
   `.toString(36).substring(2)` silence SEC-010/SEC-011 and SEC-058; both are realistic
   LLM-written shapes, declared under `ts.comments-and-unmatched-forms`, and worth a rule
   change.
+- Fastify's three-argument registration `fastify.get(path, { preHandler: [guard] }, handler)`
+  reports `known_authz_detected=false`, with or without comments; the coverage text for
+  `ts.express-fastify-handlers` describes only the options-object form. Found by the
+  independent verifier of `comment-transparent-matching`.
 
 ---
 

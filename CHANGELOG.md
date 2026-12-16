@@ -114,14 +114,19 @@ All notable changes to codefit are documented here. The format is based on
   a comment is now a compile error naming the rule, the operator, the pattern and the
   comment's offset; no shipped pattern contains one. Non-comment forms that still
   silence a rule (parentheses, `as`, optional chaining, type arguments and others) are
-  declared in `codefit-coverage` for TypeScript under `ts.comments-and-unmatched-forms`.
+  declared in `codefit-coverage` for TypeScript under `ts.comments-and-unmatched-forms`,
+  with the HTML-like comments the parser does not yield as comment nodes (`<!--` in the
+  middle of a line, or between a function's signature and its body) and a line break
+  right after `new`.
 - **A comment no longer hides TypeScript surface.** The surface queries read arguments,
   decorators and `await` operands by position, so a comment in one of those positions hid
   a whole Express or Fastify route (`app.get(/* c */ "/u/:id", handler)`), dropped a NestJS
   class or method guard (a comment between two decorators), lost an IDOR, over-fetching or
   N+1 item, or flipped `awaited_in_loop` or `authz_result_used`. Every named-child read of
-  the TypeScript provider now goes through one accessor that leaves comments out, locked by
-  a test. `@UseGuards(/* AuthGuard */)` now reports `known_authz_detected=false`, as
+  the TypeScript provider now goes through one accessor that leaves comments out. A test
+  flags, by method name, every child, sibling, cursor and position lookup of the node API
+  that production code calls outside a short allowlist with written reasons; the names are
+  listed under `ts.comments-and-unmatched-forms`. `@UseGuards(/* AuthGuard */)` now reports `known_authz_detected=false`, as
   `@UseGuards()` does; it reported `true`, counting the commented-out guard as a guard. The
   TypeScript practice checks read through the same accessor, so they now also leave out
   `html_comment` nodes.

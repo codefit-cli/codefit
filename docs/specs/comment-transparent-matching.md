@@ -105,9 +105,33 @@ whether the pattern matches and the metavariable bindings, as before.
   tree walks. A walk that skips comments loses nothing: no surface visitor dispatches on a
   comment type.
 - **A3 — The lock.** A test parses every non-test Go file of the package with `go/ast` and fails
-  when `NamedChild` or `NamedChildCount` is called anywhere but in an allowlist whose every entry
-  carries its written reason: the `syntax.Node` adapter (`node.go`) and the accessor itself. The
-  lock also fails when an allowlist entry no longer exists.
+  when a selector named `Child`, `ChildCount`, `Children`, `NamedChild`, `NamedChildCount`,
+  `FieldNameForChild`, `NextSibling`, `PrevSibling`, `DescendantForByteRange`,
+  `NamedDescendantForByteRange`, `DescendantForPointRange`, `NamedDescendantForPointRange`,
+  `NodeAtByte`, `NamedNodeAtByte`, `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`,
+  `GotoPrevSibling`, `GotoFirstNamedChild`, `GotoLastNamedChild`, `GotoNextNamedSibling`,
+  `GotoPrevNamedSibling`, `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `NewTreeCursor`,
+  `NewTreeCursorFromTree`, `TreeCursor`, `Walk`, `NewQuery` or `NewQueryWithOptions` is used
+  anywhere but in an allowlist keyed by file, function and name, whose every entry carries its
+  written reason: the `syntax.Node` adapter (`node.go`), the accessor itself, the parse-status
+  search for the first ERROR or MISSING node (`parsestatus.go` `firstNode`, an exhaustive walk
+  that a comment cannot hide anything from) and the anonymous-token check (`practices.go`
+  `hasToken`, which keeps only unnamed children, and a comment is named). The lock also fails
+  when an allowlist entry no longer exists.
+  - **How the list is derived.** Reflection over the real `*ts.Node`, `*ts.TreeCursor`,
+    `*ts.BoundTree` and `syntax.Node` lists every exported method whose name contains `Child`,
+    `Sibling`, `Descendant`, `NodeAt`, `Goto` or `Cursor`; each is either locked or declared
+    not locked with its reason (`ChildByField`, `ChildByFieldName`, `GotoChildByFieldID`,
+    `GotoChildByFieldName`: field reads, which never return a comment; `GotoParent`: a comment
+    is never a parent; `PreGotoState`: a parser state, not a navigation). Package functions
+    cannot be enumerated by reflection; the locked ones were read from the gotreesitter v0.54.0
+    source and the test references each, so a rename breaks its build.
+  - **What the lock does not see.** It matches by name. A read that reaches a child without
+    any of those names — a helper defined in another package, for example — passes it.
+  - **Attack-round finding.** The first version matched only `NamedChild` and
+    `NamedChildCount`, while the docs said a read "any other way" fails. An independent
+    verifier proved that `Child`, `ChildCount`, `Children`, the sibling reads, a cursor and a
+    descendant lookup passed it. The lock was widened and the docs now name the list.
 - **A4 — Field reads are not affected.** `ChildByField` returns the field's node; a comment never
   carries a field name (measured: `const x /*c*/ = 1` gives `value` = `1`).
 - **S7 — A commented-out guard is not a guard.** `@UseGuards(/* AuthGuard */)` reports
@@ -145,6 +169,23 @@ this change does not touch them; each one is a negative fixture with its reason:
   `Math.random( )` or `Math.random(` newline `)`. The pattern's empty `()` is a childless node,
   compared by exact text, so the space or the newline makes it differ. M4 applies only when the
   code node has comment children, so `Math.random(/*c*/)` fires and `Math.random( )` does not.
+  Whitespace-only braces are the same class: `foo({ })` does not match a `foo({})` pattern,
+  while `foo({ /* c */ })` does. No shipped rule has an empty-object pattern.
+- **found by the independent verifier:** a line break right after `new`. In
+  `const f = new // c` followed by `Function(code);` on the next line, the grammar ends the
+  declaration after `new`, reads `new` as an identifier and `Function(code)` as a plain call, so
+  SEC-014 is lost, and the parse is still reported complete. Measured: the line break is the
+  cause, not the comment — `new` then a newline with no comment is lost the same way, and a
+  block comment that spans the line (`new /* c` newline `*/ Function(code)`) is seen.
+- **found by the independent verifier:** HTML-like comments outside a child list. The
+  transparency holds only where the parser yields an `html_comment` node inside a child list
+  (`<!--` or `-->` at the start of a line inside arguments, an object or a block). Elsewhere
+  `<!--` parses as the operators `<`, `!` and `--`: `crypto.createHash("md5" <!-- c` newline
+  `)` is a binary expression and SEC-053 is lost. An `html_comment` between a function's
+  signature and its body splits the function into a `function_signature` and a separate
+  `statement_block`, so a Next.js handler written that way is not enumerated, and the parse is
+  still reported complete. HTML-like comments are not legal in ES modules (ECMA-262 Annex
+  B.1.1), and the census found none.
 
 Behavior changes a user can notice:
 

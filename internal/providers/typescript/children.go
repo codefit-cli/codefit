@@ -19,13 +19,22 @@ import (
 //
 // So every read of named children in this package — positional reads, counts,
 // await unwraps, sibling scans, full collections, the fallback of [field] and
-// the tree walks — goes through codeChildNodes, which leaves comments out. The
-// comment node types are the rule matcher's, from one definition
+// the tree walks — goes through codeNamedChildren, which leaves comments out.
+// The comment node types are the rule matcher's, from one definition
 // (ruleengine.IsCommentType), so a rule and a surface query never disagree on
 // what is code. A walk that skips comments loses nothing: no surface visitor
-// dispatches on a comment type. TestChildrenLock_EveryNamedChildReadGoesThroughTheAccessor
-// fails when a production file of this package reads named children any other
-// way.
+// dispatches on a comment type.
+//
+// TestChildrenLock_EveryChildReadGoesThroughTheAccessor fails when a production
+// file of this package calls, outside its allowlist, a method or function named
+// in lockedChildReads (children_lock_test.go): Child, ChildCount, Children,
+// NamedChild, NamedChildCount, FieldNameForChild, NextSibling, PrevSibling,
+// DescendantForByteRange, NamedDescendantForByteRange, DescendantForPointRange,
+// NamedDescendantForPointRange, NodeAtByte, NamedNodeAtByte, the ten TreeCursor
+// Goto moves to a child or a sibling, NewTreeCursor, NewTreeCursorFromTree,
+// TreeCursor, Walk, NewQuery and NewQueryWithOptions. The match is by selector
+// name. A read the lock cannot see is one that reaches a child without any of
+// those names, for example through a helper defined in another package.
 //
 // What it does not change: field reads (ChildByField) never return a comment,
 // because a comment carries no field name; a snippet or a bound text is still

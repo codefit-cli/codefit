@@ -160,6 +160,30 @@ func TestComments_ANodeHoldingOnlyCommentsComparesBySkeleton(t *testing.T) {
 	}
 }
 
+// TestComments_WhitespaceOnlyBracesAreNotTheEmptyObject pins a declared limit of
+// the same class as `foo( )` above: an empty object is a childless node, so it
+// is compared by exact text and `{ }` differs from the pattern's `{}`. A comment
+// inside the braces gives the node a child, so M4 applies and it matches. No
+// shipped rule has an empty-object pattern.
+func TestComments_WhitespaceOnlyBracesAreNotTheEmptyObject(t *testing.T) {
+	rule := ruleengine.Rule{ID: "T-EMPTY-OBJ", Pattern: "foo({})"}
+	cases := []struct {
+		src  string
+		want int
+		why  string
+	}{
+		{"foo({});", 1, "control"},
+		{"foo({ /* c */ });", 1, "M4: only a comment inside, compared by skeleton"},
+		{"foo({ });", 0, "DECLARED LIMIT: no comment child, so exact text; the space differs"},
+		{"foo({\n});", 0, "DECLARED LIMIT: same as the row above, with a newline"},
+	}
+	for _, tc := range cases {
+		if got := matchCount(t, rule, tc.src); got != tc.want {
+			t.Errorf("%q: %d findings, want %d (%s)", tc.src, got, tc.want, tc.why)
+		}
+	}
+}
+
 // TestComments_AMetavariableNeverBindsAComment pins M5. A bare metavariable
 // matches every node the walk visits, comments included, and a metavariable as
 // an object member is tried against every member, comments included. Both bound

@@ -1717,15 +1717,37 @@ exists to prevent — so they get their own answer
   (`prisma.$queryRawUnsafe<User[]>("..." + id)`); an extra second argument
   (`db.query("..." + id, params)`); `window.eval(...)`; for SEC-058 a typed declaration
   (`const token: string = ...`), `.toString(36).substring(2)` and `.toString()` with no
-  argument; whitespace alone inside empty parentheses (`Math.random( )` or a newline),
-  because a childless node is compared by exact text; and trees holding ERROR or MISSING
-  nodes. **Surface.** The surface queries read arguments, decorators and `await` operands by
+  argument; whitespace alone inside empty parentheses (`Math.random( )` or a newline) or
+  empty braces (`{ }` against an empty-object pattern, which no shipped rule has), because a
+  childless node is compared by exact text; a line break right after `new` (`new`, a line
+  comment, then `Function(code)` on the next line, or `new` then a newline with no comment):
+  the grammar ends the statement after `new`, reads `new` as an identifier and
+  `Function(code)` as a plain call, so SEC-014 is lost, and the parse is still reported
+  complete (a block comment there is seen); and trees holding ERROR or MISSING nodes.
+  **HTML-like comments.** The transparency holds only where the parser yields an
+  `html_comment` node inside a child list (`<!--` or `-->` at the start of a line inside
+  arguments, an object or a block). Elsewhere `<!--` parses as the operators `<`, `!` and
+  `--`, so `crypto.createHash("md5" <!-- c)` is a binary expression and SEC-053 is lost. An
+  `html_comment` between a function's signature and its body splits the function into a
+  signature and a separate block, so that handler is not enumerated, and the parse is still
+  reported complete. HTML-like comments are not legal in ES modules (ECMA-262 Annex B.1.1).
+  **Surface.** The surface queries read arguments, decorators and `await` operands by
   position, and a comment in one of those positions hid a whole Express or Fastify route,
   dropped a NestJS class or method guard, lost an IDOR, over-fetching or N+1 item, or flipped
   `awaited_in_loop` or `authz_result_used`. Every named-child read of the TypeScript provider
   now goes through one accessor that leaves `comment` and `html_comment` out (the matcher's own
-  definition of a comment), and a test fails when production code in the provider reads named
-  children any other way. **A commented-out guard is no guard:** `@UseGuards(/* AuthGuard */)`
+  definition of a comment), and a test fails when production code in the provider calls,
+  outside an allowlist whose every entry carries its written reason, a method or function
+  named `Child`, `ChildCount`, `Children`, `NamedChild`, `NamedChildCount`,
+  `FieldNameForChild`, `NextSibling`, `PrevSibling`, `DescendantForByteRange`,
+  `NamedDescendantForByteRange`, `DescendantForPointRange`, `NamedDescendantForPointRange`,
+  `NodeAtByte`, `NamedNodeAtByte`, `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`,
+  `GotoPrevSibling`, `GotoFirstNamedChild`, `GotoLastNamedChild`, `GotoNextNamedSibling`,
+  `GotoPrevNamedSibling`, `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `NewTreeCursor`,
+  `NewTreeCursorFromTree`, `TreeCursor`, `Walk`, `NewQuery` or `NewQueryWithOptions` (the list
+  is checked against the real node API by reflection). The match is by name: a read that
+  reaches a child without any of those names, such as a helper defined in another package, is
+  not seen by the test. **A commented-out guard is no guard:** `@UseGuards(/* AuthGuard */)`
   reports `known_authz_detected=false`, as `@UseGuards()` does (it reported `true`). The
   best-practice checks read through the same accessor, so they now leave out `html_comment`
   too (they already left out `comment`). A surface item's snippet still quotes the source,
