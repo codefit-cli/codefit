@@ -37,12 +37,12 @@ func expressHandlersIn(root syntax.Node) []tsHandler {
 		if verb == nil || !expressVerbs[string(verb.Text())] {
 			return
 		}
-		args := field(n, "arguments", 1)
-		if args == nil || args.NamedChildCount() < 2 {
+		args := codeChildren(field(n, "arguments", 1))
+		if len(args) < 2 {
 			return
 		}
-		first := args.NamedChild(0)
-		last := args.NamedChild(args.NamedChildCount() - 1)
+		first := args[0]
+		last := args[len(args)-1]
 		if first.Type() != "string" {
 			return
 		}
@@ -56,9 +56,7 @@ func expressHandlersIn(root syntax.Node) []tsHandler {
 		// Arguments between the path (first) and the handler (last) are route
 		// middleware — where the auth guard lives in Express/Fastify.
 		var middleware []syntax.Node
-		for i := 1; i < args.NamedChildCount()-1; i++ {
-			middleware = append(middleware, args.NamedChild(i))
-		}
+		middleware = append(middleware, args[1:len(args)-1]...)
 		out = append(out, tsHandler{
 			kind:       "route",
 			framework:  "express",
@@ -94,11 +92,11 @@ func fastifyHandlersIn(root syntax.Node) []tsHandler {
 		if verb == nil || !expressVerbs[string(verb.Text())] {
 			return
 		}
-		args := field(n, "arguments", 1)
-		if args == nil || args.NamedChildCount() < 2 || args.NamedChild(0).Type() != "string" {
+		args := codeChildren(field(n, "arguments", 1))
+		if len(args) < 2 || args[0].Type() != "string" {
 			return
 		}
-		opts := args.NamedChild(args.NamedChildCount() - 1)
+		opts := args[len(args)-1]
 		if opts.Type() != "object" {
 			return
 		}
@@ -127,8 +125,7 @@ func fastifyHandlersIn(root syntax.Node) []tsHandler {
 // objectPropValue returns the value node of the first pair in obj whose key is
 // name (handling string-quoted keys); nil if absent.
 func objectPropValue(obj syntax.Node, name string) syntax.Node {
-	for i := 0; i < obj.NamedChildCount(); i++ {
-		pair := obj.NamedChild(i)
+	for _, pair := range codeChildren(obj) {
 		if pair.Type() != "pair" {
 			continue
 		}
@@ -160,9 +157,7 @@ func fastifyGuards(opts syntax.Node) []syntax.Node {
 			continue
 		}
 		if v.Type() == "array" {
-			for i := 0; i < v.NamedChildCount(); i++ {
-				out = append(out, v.NamedChild(i))
-			}
+			out = append(out, codeChildren(v)...)
 			continue
 		}
 		out = append(out, v)
@@ -191,8 +186,7 @@ func nestHandlersIn(root syntax.Node) []tsHandler {
 	var visit func(n syntax.Node)
 	visit = func(n syntax.Node) {
 		var pending []syntax.Node
-		for i := 0; i < n.NamedChildCount(); i++ {
-			c := n.NamedChild(i)
+		for _, c := range codeChildren(n) {
 			switch c.Type() {
 			case "decorator":
 				pending = append(pending, c)
@@ -221,8 +215,7 @@ func nestClassHandlers(class syntax.Node, classGuards []syntax.Node) []tsHandler
 	}
 	var out []tsHandler
 	var pending []syntax.Node
-	for i := 0; i < body.NamedChildCount(); i++ {
-		c := body.NamedChild(i)
+	for _, c := range codeChildren(body) {
 		switch c.Type() {
 		case "decorator":
 			pending = append(pending, c)
@@ -255,18 +248,16 @@ func nestClassHandlers(class syntax.Node, classGuards []syntax.Node) []tsHandler
 func useGuardsArgs(decorators []syntax.Node) []syntax.Node {
 	var out []syntax.Node
 	for _, d := range decorators {
-		if decoratorCallee(d) != "UseGuards" || d.NamedChildCount() == 0 {
+		kids := codeChildren(d)
+		if decoratorCallee(d) != "UseGuards" || len(kids) == 0 {
 			continue
 		}
-		call := d.NamedChild(0)
+		call := kids[0]
 		if call.Type() != "call_expression" {
 			continue
 		}
-		if args := field(call, "arguments", 1); args != nil {
-			for i := 0; i < args.NamedChildCount(); i++ {
-				out = append(out, args.NamedChild(i))
-			}
-		}
+		// Every CODE argument is a guard; a commented-out one is not (spec S7).
+		out = append(out, codeChildren(field(call, "arguments", 1))...)
 	}
 	return out
 }
@@ -300,10 +291,11 @@ func nestSnippet(decorators []syntax.Node, method syntax.Node) string {
 // decoratorCallee returns the name a decorator invokes: the identifier of its call
 // (@Get(':id') → "Get") or a bare identifier (@Injectable → "Injectable").
 func decoratorCallee(dec syntax.Node) string {
-	if dec.NamedChildCount() == 0 {
+	kids := codeChildren(dec)
+	if len(kids) == 0 {
 		return ""
 	}
-	c := dec.NamedChild(0)
+	c := kids[0]
 	switch c.Type() {
 	case "identifier":
 		return string(c.Text())
@@ -318,20 +310,21 @@ func decoratorCallee(dec syntax.Node) string {
 // decoratorStringArg returns the first string-literal argument of a decorator's
 // call (@Param('id') → "id"), or "" when there is none.
 func decoratorStringArg(dec syntax.Node) string {
-	if dec.NamedChildCount() == 0 || dec.NamedChild(0).Type() != "call_expression" {
+	kids := codeChildren(dec)
+	if len(kids) == 0 || kids[0].Type() != "call_expression" {
 		return ""
 	}
-	args := field(dec.NamedChild(0), "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 || args.NamedChild(0).Type() != "string" {
+	args := codeChildren(field(kids[0], "arguments", 1))
+	if len(args) == 0 || args[0].Type() != "string" {
 		return ""
 	}
-	return strings.Trim(string(args.NamedChild(0).Text()), `"'`+"`")
+	return strings.Trim(string(args[0].Text()), `"'`+"`")
 }
 
 // childOfType returns the first direct named child of the given type, or nil.
 func childOfType(n syntax.Node, t string) syntax.Node {
-	for i := 0; i < n.NamedChildCount(); i++ {
-		if c := n.NamedChild(i); c.Type() == t {
+	for _, c := range codeChildren(n) {
+		if c.Type() == t {
 			return c
 		}
 	}

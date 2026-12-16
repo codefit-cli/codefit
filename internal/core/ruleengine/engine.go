@@ -111,6 +111,11 @@ func Compile(rules []Rule, parse func(src string) (syntax.Node, error)) ([]Compi
 // this, and consulting it here is the gate that makes loader.go's promise true
 // for the compile step as well: a broken rule can never enter the engine
 // silently, because a silent rule is a silent vulnerability.
+//
+// A pattern that parses but holds a COMMENT is rejected for the same reason.
+// Comments are transparent on the code side (see [comments] in matcher.go), so
+// a comment in a pattern would demand a comment at that position in the code
+// and the rule would match nothing, again in silence.
 func compilePattern(src string, parse func(string) (syntax.Node, error)) (syntax.Node, error) {
 	root, err := parse(src)
 	if err != nil {
@@ -124,7 +129,32 @@ func compilePattern(src string, parse func(string) (syntax.Node, error)) (syntax
 			"the parser recovers instead of failing, so this pattern would compile cleanly and then "+
 			"match nothing — fix the pattern's syntax", src)
 	}
+	if c := firstComment(root); c != nil {
+		return nil, fmt.Errorf("pattern %q contains a comment, %q at byte %d: comments are transparent in "+
+			"the code a rule matches and are not allowed in a pattern, where the comment would have to "+
+			"appear in the code at that position and the rule would match nothing — remove it from the "+
+			"pattern", src, string(c.Text()), c.StartByte()-root.StartByte())
+	}
 	return unwrap(root), nil
+}
+
+// firstComment returns the first comment node of the tree rooted at n, in
+// document order, or nil. A pattern is parsed whole — the comment may sit before
+// or after the node [unwrap] keeps — so the whole tree is searched. See
+// [comments] in matcher.go.
+func firstComment(n syntax.Node) syntax.Node {
+	if n == nil {
+		return nil
+	}
+	if IsComment(n) {
+		return n
+	}
+	for i := 0; i < n.NamedChildCount(); i++ {
+		if c := firstComment(n.NamedChild(i)); c != nil {
+			return c
+		}
+	}
+	return nil
 }
 
 // unwrap descends through single-child trivial wrappers to the significant

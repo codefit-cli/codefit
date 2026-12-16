@@ -96,8 +96,7 @@ func collectNestInputs(h tsHandler) (signals []string, idVars map[string]bool) {
 			signals = append(signals, s)
 		}
 	}
-	for i := 0; i < h.params.NamedChildCount(); i++ {
-		p := h.params.NamedChild(i)
+	for _, p := range codeChildren(h.params) {
 		if p.Type() != "required_parameter" && p.Type() != "optional_parameter" {
 			continue
 		}
@@ -131,10 +130,11 @@ func firstParamName(params syntax.Node) string { return paramName(params, 0) }
 // parameter (`res: Response` → "res"). A destructured parameter has no single
 // name and yields "".
 func paramName(params syntax.Node, i int) string {
-	if params == nil || i < 0 || i >= params.NamedChildCount() {
+	kids := codeChildren(params)
+	if i < 0 || i >= len(kids) {
 		return ""
 	}
-	p := params.NamedChild(i)
+	p := kids[i]
 	switch p.Type() {
 	case "identifier":
 		return string(p.Text())

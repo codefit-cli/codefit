@@ -86,16 +86,15 @@ func prismaWhereColumns(call syntax.Node) (cols []string, composite bool) {
 // or nil when the call has no options object or no where clause. It inspects only
 // the options object's DIRECT keys, so a nested field named "where" never counts.
 func prismaWhereObject(call syntax.Node) syntax.Node {
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 {
 		return nil
 	}
-	opts := args.NamedChild(0)
+	opts := args[0]
 	if opts.Type() != "object" {
 		return nil
 	}
-	for i := 0; i < opts.NamedChildCount(); i++ {
-		pair := opts.NamedChild(i)
+	for _, pair := range codeChildren(opts) {
 		if pair.Type() != "pair" {
 			continue
 		}
@@ -121,8 +120,7 @@ func collectWhereKeys(obj syntax.Node, seen map[string]bool, cols *[]string) {
 			*cols = append(*cols, name)
 		}
 	}
-	for i := 0; i < obj.NamedChildCount(); i++ {
-		child := obj.NamedChild(i)
+	for _, child := range codeChildren(obj) {
 		switch child.Type() {
 		case "shorthand_property_identifier":
 			// `where: { id }` — shorthand for id: id, a filter by id.
@@ -155,8 +153,8 @@ func recurseLogical(v syntax.Node, seen map[string]bool, cols *[]string) {
 	case "object":
 		collectWhereKeys(v, seen, cols)
 	case "array":
-		for j := 0; j < v.NamedChildCount(); j++ {
-			if el := v.NamedChild(j); el.Type() == "object" {
+		for _, el := range codeChildren(v) {
+			if el.Type() == "object" {
 				collectWhereKeys(el, seen, cols)
 			}
 		}

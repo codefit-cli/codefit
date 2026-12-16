@@ -127,10 +127,9 @@ func practiceFindings(root tsNode, path string) []findings.Finding {
 		for _, c := range checksByNodeType[f.typeOf(n)] {
 			c.check(f, n)
 		}
-		for i := n.NamedChildCount() - 1; i >= 0; i-- {
-			if child := n.NamedChild(i); child != nil {
-				stack = append(stack, child)
-			}
+		kids := f.namedChildren(n)
+		for i := len(kids) - 1; i >= 0; i-- {
+			stack = append(stack, kids[i])
 		}
 	}
 	return f.out
@@ -174,18 +173,10 @@ func (f *practicesFile) field(n *ts.Node, name string) *ts.Node {
 
 // namedChildren returns n's named children with comments left out — the one
 // place a check counts or positions children, so no check can count a comment.
+// It is the package's single accessor, codeNamedChildren (see [children]), so
+// the checks and the surface code leave out the same node types.
 func (f *practicesFile) namedChildren(n *ts.Node) []*ts.Node {
-	if n == nil {
-		return nil
-	}
-	var out []*ts.Node
-	for i := 0; i < n.NamedChildCount(); i++ {
-		c := n.NamedChild(i)
-		if c != nil && f.typeOf(c) != "comment" {
-			out = append(out, c)
-		}
-	}
-	return out
+	return codeNamedChildren(n, f.lang)
 }
 
 // hasToken reports whether n has an anonymous child token with this text (the

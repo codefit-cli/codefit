@@ -1342,6 +1342,17 @@ The ones most worth revisiting first, by user impact:
 - PII coverage is partial and explicitly an open design question, not a settled exclusion.
 - The finding cache barely warms under concurrent tool calls on Windows.
 - The finding cache has no test at the MCP-handler level.
+- The SQL-DDL splitter drops a block comment that has no separator around it, so a comment
+  used as the only separator between two keywords glues them into one word. Found by the
+  attack on `comment-transparent-matching`; not investigated further.
+- Type arguments on a call (`prisma.$queryRawUnsafe<User[]>("..." + id)`) and
+  `.toString(36).substring(2)` silence SEC-010/SEC-011 and SEC-058; both are realistic
+  LLM-written shapes, declared under `ts.comments-and-unmatched-forms`, and worth a rule
+  change.
+- Fastify's three-argument registration `fastify.get(path, { preHandler: [guard] }, handler)`
+  reports `known_authz_detected=false`, with or without comments; the coverage text for
+  `ts.express-fastify-handlers` describes only the options-object form. Found by the
+  independent verifier of `comment-transparent-matching`.
 
 ---
 

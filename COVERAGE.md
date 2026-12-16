@@ -1693,6 +1693,80 @@ exists to prevent — so they get their own answer
   `TestScanAllNamed_AcceptingANeverNamedNewItemIsNotInTheBaseline`; (6) an older codefit that re-saves the baseline strips the records, so every
   later scan by a newer codefit shows again every item with a gap as `unrecorded`,
   until a scan-all response names its endpoint, and a weakening in between is reported as `unrecorded`, not `weakened`.
+- **Comments in matched code and in surface reads, and the forms that still silence a rule.** [id: ts.comments-and-unmatched-forms]
+  **Rules.** tree-sitter reports a comment as a named child of the node it sits in, and the
+  rule matcher used to count it, so a comment inside the matched construct silenced every one
+  of the nine shipped TypeScript security rules at some position — before an argument,
+  between an object and its method, after the last argument with a line comment that forces
+  a newline, an `html_comment` line (`<!--` or `-->` at the start of a line). The matcher now
+  skips `comment` and `html_comment` nodes, chosen by node type, when it counts and pairs a
+  code node's children, for `pattern`, `pattern-either`, `pattern-not` and `pattern-inside`
+  alike; a metavariable never binds a comment; a node holding only comments compares with an
+  empty pattern node by its tokens, so `Math.random(/* c */)` matches `Math.random()`.
+  **Behavior changes:** `md5(/* x */)` and `eval(/* code */)` no longer fire (they were false
+  positives: the comment filled the argument slot), and
+  `const token = Math.random().toString(/*36*/)` no longer fires (the slot holds no code, so
+  it reads like `.toString()`, which SEC-058 does not declare). **Kept, declared:** a
+  metavariable's bound text is the source slice, interior comments included, and
+  `metavariable-regex` reads that text; a repeated metavariable compares by text, so
+  `f($X, $X)` does not match `f(a /* c */ .b, a.b)`. A comment in a rule pattern is a compile
+  error. **Not seen, before and after** (non-comment forms; each is a negative fixture with
+  its reason): a parenthesized argument (`db.query(("..." + id))`); `as`, `satisfies`,
+  `as const` or a non-null `!` on the value or the callee; optional chaining
+  (`db?.query(...)`, `db.query?.(...)`); type arguments on the call
+  (`prisma.$queryRawUnsafe<User[]>("..." + id)`); an extra second argument
+  (`db.query("..." + id, params)`); `window.eval(...)`; for SEC-058 a typed declaration
+  (`const token: string = ...`), `.toString(36).substring(2)` and `.toString()` with no
+  argument; whitespace alone inside empty parentheses (`Math.random( )` or a newline) or
+  empty braces (`{ }` against an empty-object pattern, which no shipped rule has), because a
+  childless node is compared by exact text; a line break right after `new` (`new`, a line
+  comment, then `Function(code)` on the next line, or `new` then a newline with no comment):
+  the grammar ends the statement after `new`, reads `new` as an identifier and
+  `Function(code)` as a plain call, so SEC-014 is lost, and the parse is still reported
+  complete (a block comment there is seen); and trees holding ERROR or MISSING nodes.
+  **HTML-like comments.** The transparency holds only where the parser yields an
+  `html_comment` node inside a child list (`<!--` or `-->` at the start of a line inside
+  arguments, an object or a block). Elsewhere `<!--` parses as the operators `<`, `!` and
+  `--`, so `crypto.createHash("md5" <!-- c)` is a binary expression and SEC-053 is lost. An
+  `html_comment` between a function's signature and its body splits the function into a
+  signature and a separate block, so that handler is not enumerated, and the parse is still
+  reported complete. HTML-like comments are not legal in ES modules (ECMA-262 Annex B.1.1).
+  **Surface.** The surface queries read arguments, decorators and `await` operands by
+  position, and a comment in one of those positions hid a whole Express or Fastify route,
+  dropped a NestJS class or method guard, lost an IDOR, over-fetching or N+1 item, or flipped
+  `awaited_in_loop` or `authz_result_used`. Every named-child read of the TypeScript provider
+  now goes through one accessor that leaves `comment` and `html_comment` out (the matcher's own
+  definition of a comment), and a test fails when production code in the provider calls,
+  outside an allowlist whose every entry carries its written reason, a method or function
+  named `Child`, `ChildCount`, `Children`, `NamedChild`, `NamedChildCount`,
+  `FieldNameForChild`, `NextSibling`, `PrevSibling`, `DescendantForByteRange`,
+  `NamedDescendantForByteRange`, `DescendantForPointRange`, `NamedDescendantForPointRange`,
+  `NodeAtByte`, `NamedNodeAtByte`, `DescendantForUTF16Range`, `NamedDescendantForUTF16Range`,
+  `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`,
+  `GotoPrevSibling`, `GotoFirstNamedChild`, `GotoLastNamedChild`, `GotoNextNamedSibling`,
+  `GotoPrevNamedSibling`, `GotoFirstChildForByte`, `GotoFirstChildForPoint`, `NewTreeCursor`,
+  `NewTreeCursorFromTree`, `TreeCursor`, `Walk`, `NewQuery` or `NewQueryWithOptions` (the list
+  is checked by reflection against every method of the parser's node, tree, tree-cursor and
+  bound-tree types, and the provider's node interface, whose name names a child, sibling,
+  descendant, node position, cursor move or cursor, or that returns a node). The match is by
+  name: a read that reaches a child without any of those names, such as a helper defined in
+  another package, is not seen by the test. Field reads are not locked, and a field read CAN
+  return a comment: in a class field with a modifier (`private t /*c*/ = 1`) the parser gives
+  the comment the field `value` of `public_field_definition`. That is the only such parent
+  type and field measured (none over 13,380 comment nodes of four real projects and the
+  repository's test data); the provider's 12 reads of `value` are on `variable_declarator`,
+  `pair` and `pair_pattern`, never on a class field. **A commented-out guard is no guard:** `@UseGuards(/* AuthGuard */)`
+  reports `known_authz_detected=false`, as `@UseGuards()` does (it reported `true`). The
+  best-practice checks read through the same accessor, so they now leave out `html_comment`
+  too (they already left out `comment`). A surface item's snippet still quotes the source,
+  comments included. **Not seen, before and after:** a route path that is not a plain string
+  literal, such as a parenthesized path (`app.get(("/u/:id"), handler)`) or a path with a type
+  assertion (`"/u/:id" as string`), so that route is not enumerated. **Why the corpora show
+  nothing:** over four real TypeScript projects (1,499 files, 13,078 comment nodes) 28
+  comments sit in an argument list, 13 in a member expression and 5 in a binary expression,
+  against 5,767 in statement blocks; findings and surface over those corpora are identical
+  before and after, which shows the change breaks nothing and cannot show that it works — the
+  tests carry that proof.
 - **SQL-DDL dialect known limits (declared, not silent).** [id: db.sqlddl-dialect-limits] (1) A T-SQL routine
   body is captured to the `GO` batch separator (or EOF), so a `CREATE TABLE`-shaped
   fragment inside a `GO`-batched procedure/trigger body is **absorbed into the
