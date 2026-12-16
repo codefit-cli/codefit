@@ -19,10 +19,12 @@ var metavarRe = regexp.MustCompile(`^\$[A-Z][A-Z0-9_]*$`)
 // source text). It is the core of the matcher and is exported so each operator
 // can be tested against real trees.
 //
-// Matching is purely structural: a metavariable matches any node (and binds,
-// consistently across repeats); otherwise node types must be equal, the node's
-// own literal tokens must agree (its [skeleton], which is what makes an operator
-// visible), and named children must match pairwise; leaves compare by text.
+// Matching is purely structural: a metavariable matches any node but a comment
+// (and binds, consistently across repeats); otherwise node types must be equal,
+// the node's own literal tokens must agree (its [skeleton], which is what makes
+// an operator visible), and named children must match pairwise; leaves compare
+// by text. Comments in the code are skipped when children are counted and
+// paired — see [comments].
 //
 // Semgrep's general ellipsis is deliberately NOT supported. Objects are the one
 // scoped exception — see [objectsubset] — and it is opt-in per pattern, so a
@@ -105,6 +107,12 @@ func matchNode(pattern, code syntax.Node, binds map[string]string, cs constraint
 	// Metavariable: binds to any node, but consistently — a repeated metavariable
 	// must bind to code with the same text.
 	if name, ok := metavarName(pattern); ok {
+		// A comment is not code: no metavariable binds one (spec M5). Pairing
+		// already skips comments; this covers a bare-metavariable pattern, which
+		// the walk offers every node, comments included.
+		if IsComment(code) {
+			return false
+		}
 		text := string(code.Text())
 		if prev, seen := binds[name]; seen {
 			return prev == text
@@ -120,9 +128,19 @@ func matchNode(pattern, code syntax.Node, binds map[string]string, cs constraint
 		return false
 	}
 
-	// Leaf (identifier, literal, operator token): compare text exactly.
+	// Leaf (identifier, literal, operator token): compare text exactly — unless
+	// the code node's only named children are comments (`f(/*c*/)` against the
+	// pattern `f()`), which compares by skeleton: the skeleton cuts the comments
+	// out, so both read `()` (spec M4). A childless code node is still compared
+	// by exact text, so `f( )` does not match `f()` (declared limit).
 	if pattern.NamedChildCount() == 0 {
-		return string(pattern.Text()) == string(code.Text())
+		if string(pattern.Text()) == string(code.Text()) {
+			return true
+		}
+		if code.NamedChildCount() > 0 && codeChildCount(code) == 0 {
+			return sameSkeleton(pattern, code)
+		}
+		return false
 	}
 
 	// The scoped ellipsis: an object pattern carrying a spread-of-metavariable
@@ -132,22 +150,74 @@ func matchNode(pattern, code syntax.Node, binds map[string]string, cs constraint
 		return matchObjectSubset(pattern, code, binds, cs)
 	}
 
-	if pattern.NamedChildCount() != code.NamedChildCount() {
+	// Arity, counted on the code side WITHOUT comments (spec M2). The pattern
+	// side holds none: a pattern with a comment does not compile (M8), so its
+	// named-child count is already its count of code children.
+	if pattern.NamedChildCount() != codeChildCount(code) {
 		return false
 	}
 
 	// The node's own tokens must agree too, not just its children. Without this
 	// the operator is invisible and `$A + $B` matches `a % b` — see [skeleton].
+	// The skeleton cuts every named child out, comments included (M3), so a
+	// comment between two tokens leaves the skeleton as it was.
 	if !sameSkeleton(pattern, code) {
 		return false
 	}
 
-	for i := 0; i < pattern.NamedChildCount(); i++ {
-		if !matchNode(pattern.NamedChild(i), code.NamedChild(i), binds, cs) {
+	// Pair the pattern's children with the code's non-comment children, in
+	// order. The counts are equal, so k never runs past the pattern.
+	k := 0
+	for i := 0; i < code.NamedChildCount(); i++ {
+		child := code.NamedChild(i)
+		if IsComment(child) {
+			continue
+		}
+		if !matchNode(pattern.NamedChild(k), child, binds, cs) {
 			return false
 		}
+		k++
 	}
 	return true
+}
+
+// [comments] COMMENTS ARE TRANSPARENT IN CODE AND FORBIDDEN IN PATTERNS.
+//
+// tree-sitter reports a comment as a NAMED child of the node it sits in. The
+// matcher used to compare named-child counts exactly, so a comment inside the
+// matched construct silenced the rule — all nine shipped TypeScript security
+// rules, at some position — and a comment filling an argument slot made
+// `md5(/* x */)` fire. See docs/specs/comment-transparent-matching.md.
+//
+// The test is the node TYPE, never an "extra" flag: tree-sitter can mark an
+// ERROR node as an extra, and an ERROR node is not a comment. `comment` and
+// `html_comment` (a `<!--` or `-->` line) are JS/TS grammar names living in the
+// core, the same call the matcher already makes for metavariable syntax and the
+// engine makes for its trivial-wrapper node names.
+
+// IsComment reports whether n is a comment node. It is exported so the
+// TypeScript provider's surface code skips exactly the same node types the
+// matcher skips, from one definition.
+func IsComment(n syntax.Node) bool {
+	return n != nil && IsCommentType(n.Type())
+}
+
+// IsCommentType reports whether a node type names a comment.
+func IsCommentType(typ string) bool {
+	return typ == "comment" || typ == "html_comment"
+}
+
+// codeChildCount counts n's named children that are not comments. It walks the
+// children instead of building a slice, so matching a node costs no allocation
+// beyond what reading its children already costs.
+func codeChildCount(n syntax.Node) int {
+	count := 0
+	for i := 0; i < n.NamedChildCount(); i++ {
+		if !IsComment(n.NamedChild(i)) {
+			count++
+		}
+	}
+	return count
 }
 
 // sameSkeleton reports whether two nodes are built from the same literal tokens.
@@ -346,6 +416,10 @@ func matchObjectSubset(pattern, code syntax.Node, binds map[string]string, cs co
 			required = append(required, c)
 		}
 	}
+	// A comment member is never assigned (spec M6) without a filter here: no
+	// pattern member is a comment (M8), so a comment fails the type comparison
+	// against every pattern member except a bare metavariable, and a
+	// metavariable never binds a comment (M5).
 	members := make([]syntax.Node, 0, code.NamedChildCount())
 	for i := 0; i < code.NamedChildCount(); i++ {
 		members = append(members, code.NamedChild(i))

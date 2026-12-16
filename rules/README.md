@@ -177,6 +177,35 @@ Three things to know when you use it:
 Full semantics and the reasoning are in `[objectsubset]` in
 `internal/core/ruleengine/matcher.go`.
 
+### Comments: transparent in the code, forbidden in the pattern
+
+A comment in the **code** a rule matches is not code. tree-sitter reports
+comments as named children, and the matcher skips them — `comment` and
+`html_comment` (a `<!--` or `-->` line), chosen by node type — when it counts and
+pairs a node's children, for `pattern`, `pattern-either`, `pattern-not` and
+`pattern-inside` alike. So `md5($X)` matches `md5(/* hash it */ data)` and
+`md5(data, // note` newline `)`, and no longer matches `md5(/* x */)`, which
+holds no argument. A metavariable never binds a comment. A node holding only
+comments compares with an empty pattern node by its tokens:
+`Math.random(/* c */)` matches `Math.random()`.
+
+What a comment does **not** disappear from: the text a metavariable binds. A
+metavariable bound to `a /* c */ + b` carries the comment, `metavariable-regex`
+reads it, and a repeated metavariable compares by text, so `f($X, $X)` does not
+match `f(a /* c */ .b, a.b)`.
+
+A comment in a **pattern** is a compile error, located by rule id, operator,
+pattern text, the comment and its byte offset. It used to compile and then
+demand a comment at that position in the code, which matched nothing. Put
+explanations in YAML comments (`#`), never inside the pattern string.
+
+Forms that are not comments still matter: a parenthesized argument, `as`,
+`satisfies`, a non-null `!`, optional chaining, type arguments on the call, or an
+extra argument each change the tree, and a rule that does not declare the form
+does not match it. The TypeScript coverage manifest lists them
+(`ts.comments-and-unmatched-forms`). Full contract:
+`docs/specs/comment-transparent-matching.md`.
+
 ## When is something a rule, and when is it surface? (read before adding a rule)
 
 A deterministic rule and mapped surface draw a hard line (ADR 0004):

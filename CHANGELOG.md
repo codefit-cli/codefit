@@ -100,6 +100,22 @@ All notable changes to codefit are documented here. The format is based on
   dense 1 MiB TypeScript file with 22,545 findings took about 10 s and now takes
   about 1.2 s; fingerprints are unchanged.
 
+### Fixed
+
+- **A comment no longer silences a TypeScript security rule.** tree-sitter reports a
+  comment as a named child, and the rule matcher counted it, so a comment inside the
+  matched construct silenced each of the nine shipped TypeScript rules at some position
+  (`db.query(/* c */ "..." + id)`, `crypto /* c */ .createHash("md5")`, a line comment
+  after the last argument, an `html_comment` line). The matcher now skips `comment` and
+  `html_comment` nodes in the code when it counts and pairs children, and a metavariable
+  never binds one. `md5(/* x */)` and `eval(/* code */)` no longer fire (false
+  positives), and `const token = Math.random().toString(/*36*/)` no longer fires (it
+  reads like `.toString()`, which SEC-058 does not declare). A rule pattern that contains
+  a comment is now a compile error naming the rule, the operator, the pattern and the
+  comment's offset; no shipped pattern contains one. Non-comment forms that still
+  silence a rule (parentheses, `as`, optional chaining, type arguments and others) are
+  declared in `codefit-coverage` for TypeScript under `ts.comments-and-unmatched-forms`.
+
 ## [0.2.11] — 2026-12-12
 
 **The last release of the `0.2` line, which is now closed: from here on, work and

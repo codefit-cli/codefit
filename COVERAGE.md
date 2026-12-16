@@ -1693,6 +1693,37 @@ exists to prevent — so they get their own answer
   `TestScanAllNamed_AcceptingANeverNamedNewItemIsNotInTheBaseline`; (6) an older codefit that re-saves the baseline strips the records, so every
   later scan by a newer codefit shows again every item with a gap as `unrecorded`,
   until a scan-all response names its endpoint, and a weakening in between is reported as `unrecorded`, not `weakened`.
+- **Comments in matched code, and the forms that still silence a rule.** [id: ts.comments-and-unmatched-forms]
+  **Rules.** tree-sitter reports a comment as a named child of the node it sits in, and the
+  rule matcher used to count it, so a comment inside the matched construct silenced every one
+  of the nine shipped TypeScript security rules at some position — before an argument,
+  between an object and its method, after the last argument with a line comment that forces
+  a newline, an `html_comment` line (`<!--` or `-->` at the start of a line). The matcher now
+  skips `comment` and `html_comment` nodes, chosen by node type, when it counts and pairs a
+  code node's children, for `pattern`, `pattern-either`, `pattern-not` and `pattern-inside`
+  alike; a metavariable never binds a comment; a node holding only comments compares with an
+  empty pattern node by its tokens, so `Math.random(/* c */)` matches `Math.random()`.
+  **Behavior changes:** `md5(/* x */)` and `eval(/* code */)` no longer fire (they were false
+  positives: the comment filled the argument slot), and
+  `const token = Math.random().toString(/*36*/)` no longer fires (the slot holds no code, so
+  it reads like `.toString()`, which SEC-058 does not declare). **Kept, declared:** a
+  metavariable's bound text is the source slice, interior comments included, and
+  `metavariable-regex` reads that text; a repeated metavariable compares by text, so
+  `f($X, $X)` does not match `f(a /* c */ .b, a.b)`. A comment in a rule pattern is a compile
+  error. **Not seen, before and after** (non-comment forms; each is a negative fixture with
+  its reason): a parenthesized argument (`db.query(("..." + id))`); `as`, `satisfies`,
+  `as const` or a non-null `!` on the value or the callee; optional chaining
+  (`db?.query(...)`, `db.query?.(...)`); type arguments on the call
+  (`prisma.$queryRawUnsafe<User[]>("..." + id)`); an extra second argument
+  (`db.query("..." + id, params)`); `window.eval(...)`; for SEC-058 a typed declaration
+  (`const token: string = ...`), `.toString(36).substring(2)` and `.toString()` with no
+  argument; whitespace alone inside empty parentheses (`Math.random( )` or a newline),
+  because a childless node is compared by exact text; and trees holding ERROR or MISSING
+  nodes. **Why the corpora show nothing:** over four real TypeScript projects (1,499 files,
+  13,078 comment nodes) 28 comments sit in an argument list, 13 in a member expression and 5
+  in a binary expression, against 5,767 in statement blocks; findings over those corpora are
+  identical before and after, which shows the change breaks nothing and cannot show that it
+  works — the tests carry that proof.
 - **SQL-DDL dialect known limits (declared, not silent).** [id: db.sqlddl-dialect-limits] (1) A T-SQL routine
   body is captured to the `GO` batch separator (or EOF), so a `CREATE TABLE`-shaped
   fragment inside a `GO`-batched procedure/trigger body is **absorbed into the
