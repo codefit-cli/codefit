@@ -127,8 +127,7 @@ func handlersIn(exp syntax.Node) []tsHandler {
 	var out []tsHandler
 	line := exp.StartLine()
 	snippet := firstLine(string(exp.Text()))
-	for i := 0; i < exp.NamedChildCount(); i++ {
-		child := exp.NamedChild(i)
+	for _, child := range codeChildren(exp) {
 		switch child.Type() {
 		case "function_declaration", "generator_function_declaration":
 			name := field(child, "name", 0)
@@ -138,8 +137,7 @@ func handlersIn(exp syntax.Node) []tsHandler {
 				}
 			}
 		case "lexical_declaration", "variable_declaration":
-			for j := 0; j < child.NamedChildCount(); j++ {
-				vd := child.NamedChild(j)
+			for _, vd := range codeChildren(child) {
 				if vd.Type() != "variable_declarator" {
 					continue
 				}
@@ -384,8 +382,8 @@ func containsIDArg(args syntax.Node, idVars map[string]bool) bool {
 		if depth > 0 && n.Type() == "call_expression" {
 			return // a nested call consumes the id itself; do not attribute upward
 		}
-		for i := 0; i < n.NamedChildCount(); i++ {
-			visit(n.NamedChild(i), depth+1)
+		for _, c := range codeChildren(n) {
+			visit(c, depth+1)
 		}
 	}
 	visit(args, 0)
@@ -395,9 +393,7 @@ func containsIDArg(args syntax.Node, idVars map[string]bool) bool {
 // isParamsSource reports whether val reads the route params object: `await
 // params`, `await ctx.params`, `params`, or `ctx.params`.
 func isParamsSource(val syntax.Node) bool {
-	if val.Type() == "await_expression" && val.NamedChildCount() == 1 {
-		val = val.NamedChild(0)
-	}
+	val = unwrapAwait(val)
 	switch val.Type() {
 	case "identifier":
 		return string(val.Text()) == "params"
@@ -411,9 +407,7 @@ func isParamsSource(val syntax.Node) bool {
 // isBodySource reports whether val reads the request body: `await req.json()`,
 // `req.json()`, `await req.formData()`, etc.
 func isBodySource(val syntax.Node) bool {
-	if val.Type() == "await_expression" && val.NamedChildCount() == 1 {
-		val = val.NamedChild(0)
-	}
+	val = unwrapAwait(val)
 	if val.Type() != "call_expression" {
 		return false
 	}
@@ -461,11 +455,11 @@ func searchParamKey(call syntax.Node) (string, bool) {
 	if prop == nil || obj == nil || string(prop.Text()) != "get" || !isSearchParamsRef(obj) {
 		return "", false
 	}
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 || args.NamedChild(0).Type() != "string" {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 || args[0].Type() != "string" {
 		return "", false
 	}
-	return strings.Trim(string(args.NamedChild(0).Text()), `"'`+"`"), true
+	return strings.Trim(string(args[0].Text()), `"'`+"`"), true
 }
 
 // isSearchParamsRef reports whether node refers to a searchParams object — the
@@ -521,8 +515,7 @@ func calleeName(call syntax.Node) string {
 // `{id}` → "id"; aliased `{id: noteId}` → "noteId").
 func patternNames(pattern syntax.Node) []string {
 	var out []string
-	for i := 0; i < pattern.NamedChildCount(); i++ {
-		c := pattern.NamedChild(i)
+	for _, c := range codeChildren(pattern) {
 		switch c.Type() {
 		case "shorthand_property_identifier_pattern":
 			out = append(out, string(c.Text()))
@@ -537,8 +530,7 @@ func patternNames(pattern syntax.Node) []string {
 
 // patternHas reports whether an object_pattern binds the given shorthand name.
 func patternHas(pattern syntax.Node, name string) bool {
-	for i := 0; i < pattern.NamedChildCount(); i++ {
-		c := pattern.NamedChild(i)
+	for _, c := range codeChildren(pattern) {
 		if c.Type() == "shorthand_property_identifier_pattern" && string(c.Text()) == name {
 			return true
 		}
@@ -669,17 +661,18 @@ func authzCallsByUsage(body syntax.Node, recognized map[string]bool) (used, disc
 func bareStatementSpans(body syntax.Node) map[[2]int]bool {
 	spans := map[[2]int]bool{}
 	walkTS(body, func(n syntax.Node) {
-		if n.Type() != "expression_statement" || n.NamedChildCount() == 0 {
+		if n.Type() != "expression_statement" {
 			return
 		}
-		e := n.NamedChild(0)
-		if e == nil {
+		kids := codeChildren(n)
+		if len(kids) == 0 {
 			return
 		}
+		e := kids[0]
 		spans[[2]int{e.StartByte(), e.EndByte()}] = true
-		if e.Type() == "await_expression" && e.NamedChildCount() > 0 {
-			if inner := e.NamedChild(0); inner != nil {
-				spans[[2]int{inner.StartByte(), inner.EndByte()}] = true
+		if e.Type() == "await_expression" {
+			if inner := codeChildren(e); len(inner) > 0 {
+				spans[[2]int{inner[0].StartByte(), inner[0].EndByte()}] = true
 			}
 		}
 	})
@@ -745,19 +738,20 @@ func walkTS(n syntax.Node, visit func(syntax.Node)) {
 		return
 	}
 	visit(n)
-	for i := 0; i < n.NamedChildCount(); i++ {
-		walkTS(n.NamedChild(i), visit)
+	for _, c := range codeChildren(n) {
+		walkTS(c, visit)
 	}
 }
 
 // field returns the child under a grammar field name, falling back to a
-// positional named child when the parser does not expose the field.
+// positional named child, comments left out, when the parser does not expose
+// the field.
 func field(n syntax.Node, name string, pos int) syntax.Node {
 	if c := n.ChildByField(name); c != nil {
 		return c
 	}
-	if pos < n.NamedChildCount() {
-		return n.NamedChild(pos)
+	if kids := codeChildren(n); pos < len(kids) {
+		return kids[pos]
 	}
 	return nil
 }
@@ -767,8 +761,8 @@ func bodyBlock(fn syntax.Node) syntax.Node {
 	if b := fn.ChildByField("body"); b != nil {
 		return b
 	}
-	for i := 0; i < fn.NamedChildCount(); i++ {
-		if c := fn.NamedChild(i); c.Type() == "statement_block" {
+	for _, c := range codeChildren(fn) {
+		if c.Type() == "statement_block" {
 			return c
 		}
 	}

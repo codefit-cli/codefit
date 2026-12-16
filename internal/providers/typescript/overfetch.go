@@ -70,8 +70,10 @@ func serializationSink(h tsHandler, n syntax.Node) (syntax.Node, bool) {
 	// A Server Action and a NestJS handler have no explicit response call: they
 	// RETURN the value and the framework serializes it to the client, so the return
 	// statement's argument is the sink.
-	if (h.kind == "action" || h.framework == "nestjs") && n.Type() == "return_statement" && n.NamedChildCount() > 0 {
-		return n.NamedChild(0), true
+	if (h.kind == "action" || h.framework == "nestjs") && n.Type() == "return_statement" {
+		if kids := codeChildren(n); len(kids) > 0 {
+			return kids[0], true
+		}
 	}
 	return nil, false
 }
@@ -102,11 +104,11 @@ func responseSinkArg(h tsHandler, call syntax.Node) (syntax.Node, bool) {
 	if p := string(prop.Text()); p != "json" && p != "send" {
 		return nil, false
 	}
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 {
 		return nil, false
 	}
-	return args.NamedChild(0), true
+	return args[0], true
 }
 
 // overfetchItem classifies one serialized value and builds the item, or reports
@@ -213,11 +215,11 @@ func serializationArg(call syntax.Node) (syntax.Node, bool) {
 	if !isJSON && !isStringify {
 		return nil, false
 	}
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 {
 		return nil, false
 	}
-	return args.NamedChild(0), true
+	return args[0], true
 }
 
 // collectPrismaVars maps local variables bound to a Prisma find to that find's
@@ -294,16 +296,15 @@ func prismaCallInfo(call syntax.Node) (model, method string) {
 // object's direct keys are inspected, so a nested field named "select" does not
 // falsely count.
 func hasSelectOrOmit(call syntax.Node) bool {
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 {
 		return false
 	}
-	opts := args.NamedChild(0)
+	opts := args[0]
 	if opts.Type() != "object" {
 		return false
 	}
-	for i := 0; i < opts.NamedChildCount(); i++ {
-		pair := opts.NamedChild(i)
+	for _, pair := range codeChildren(opts) {
 		if pair.Type() != "pair" {
 			continue
 		}
@@ -316,9 +317,13 @@ func hasSelectOrOmit(call syntax.Node) bool {
 	return false
 }
 
+// unwrapAwait returns the operand of an await_expression, or n itself. The
+// operand is the await's only code child; a comment beside it is not counted.
 func unwrapAwait(n syntax.Node) syntax.Node {
-	if n != nil && n.Type() == "await_expression" && n.NamedChildCount() == 1 {
-		return n.NamedChild(0)
+	if n != nil && n.Type() == "await_expression" {
+		if kids := codeChildren(n); len(kids) == 1 {
+			return kids[0]
+		}
 	}
 	return n
 }

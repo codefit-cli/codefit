@@ -72,8 +72,8 @@ func walkForNPlus1(n syntax.Node, frame *loopFrame, awaited, promiseAllPending b
 		walkForNPlus1(loopBody(n), nf, false, false, out, file)
 		return
 	case "await_expression":
-		if n.NamedChildCount() == 1 {
-			walkForNPlus1(n.NamedChild(0), frame, true, promiseAllPending, out, file)
+		if kids := codeChildren(n); len(kids) == 1 {
+			walkForNPlus1(kids[0], frame, true, promiseAllPending, out, file)
 			return
 		}
 	case "call_expression":
@@ -96,8 +96,8 @@ func walkForNPlus1(n syntax.Node, frame *loopFrame, awaited, promiseAllPending b
 			}
 		}
 	}
-	for i := 0; i < n.NamedChildCount(); i++ {
-		walkForNPlus1(n.NamedChild(i), frame, false, false, out, file)
+	for _, c := range codeChildren(n) {
+		walkForNPlus1(c, frame, false, false, out, file)
 	}
 }
 
@@ -166,7 +166,7 @@ func describeIteratedSource(n syntax.Node) string {
 	}
 	switch n.Type() {
 	case "array":
-		return "a literal array of " + strconv.Itoa(n.NamedChildCount()) + " element(s)"
+		return "a literal array of " + strconv.Itoa(len(codeChildren(n))) + " element(s)"
 	case "identifier":
 		return "the variable '" + string(n.Text()) + "'"
 	case "call_expression":
@@ -198,11 +198,11 @@ func promiseAllArg(call syntax.Node) (syntax.Node, bool) {
 		string(obj.Text()) != "Promise" || string(prop.Text()) != "all" {
 		return nil, false
 	}
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 {
 		return nil, false
 	}
-	return args.NamedChild(0), true
+	return args[0], true
 }
 
 // callbackIterationParts reports whether call is <receiver>.<method>(<callback>)
@@ -225,11 +225,11 @@ func callbackIterationParts(call syntax.Node) (receiver syntax.Node, method stri
 	if !callbackIterationMethods[m] {
 		return nil, "", nil, false
 	}
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 {
 		return nil, "", nil, false
 	}
-	cb := args.NamedChild(0)
+	cb := args[0]
 	if cb.Type() != "arrow_function" && cb.Type() != "function_expression" {
 		return nil, "", nil, false
 	}

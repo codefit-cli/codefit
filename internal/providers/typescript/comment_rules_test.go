@@ -155,6 +155,8 @@ var commentNegativeRows = []commentRuleCase{
 		why: "NOT SEEN: the call carries an optional_chain the pattern does not"},
 	{label: "type arguments on the call", src: `prisma.$queryRawUnsafe<User[]>("SELECT * FROM t WHERE id = " + id);`,
 		why: "NOT SEEN: type_arguments add a named child to the call (backlog: realistic LLM-written shape)"},
+	{label: "type arguments on the call, interpolated template", src: "prisma.$queryRawUnsafe<User[]>(`SELECT * FROM t WHERE id = ${id}`);",
+		why: "NOT SEEN: the same type_arguments child silences SEC-011 (backlog)"},
 	{label: "an extra second argument", src: `db.query("SELECT * FROM t WHERE id = " + id, params);`,
 		why: "NOT SEEN: the patterns declare exactly one argument"},
 	{label: "typed declaration for Math.random", src: `const token: string = Math.random().toString(36);`,

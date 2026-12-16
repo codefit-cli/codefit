@@ -83,14 +83,12 @@ type fnDecl struct {
 // in both forms: `export async function f()` and `export const f = async () =>`.
 func exportedFns(exp syntax.Node) []fnDecl {
 	var out []fnDecl
-	for i := 0; i < exp.NamedChildCount(); i++ {
-		child := exp.NamedChild(i)
+	for _, child := range codeChildren(exp) {
 		switch child.Type() {
 		case "function_declaration", "generator_function_declaration":
 			out = append(out, fnDecl{node: child, name: fnName(child)})
 		case "lexical_declaration", "variable_declaration":
-			for j := 0; j < child.NamedChildCount(); j++ {
-				vd := child.NamedChild(j)
+			for _, vd := range codeChildren(child) {
 				if vd.Type() != "variable_declarator" {
 					continue
 				}
@@ -122,8 +120,8 @@ func collectActionInputs(h tsHandler) (signals []string, idVars map[string]bool)
 	fdBindings := map[string]bool{}
 
 	if h.params != nil {
-		for i := 0; i < h.params.NamedChildCount(); i++ {
-			binding, isFormData := paramBinding(h.params.NamedChild(i))
+		for _, p := range codeChildren(h.params) {
+			binding, isFormData := paramBinding(p)
 			if binding == nil {
 				continue
 			}
@@ -184,13 +182,13 @@ func collectActionInputs(h tsHandler) (signals []string, idVars map[string]bool)
 func paramBinding(p syntax.Node) (syntax.Node, bool) {
 	switch p.Type() {
 	case "required_parameter", "optional_parameter":
+		kids := codeChildren(p)
 		binding := p.ChildByField("pattern")
-		if binding == nil && p.NamedChildCount() > 0 {
-			binding = p.NamedChild(0)
+		if binding == nil && len(kids) > 0 {
+			binding = kids[0]
 		}
 		isFormData := false
-		for i := 0; i < p.NamedChildCount(); i++ {
-			c := p.NamedChild(i)
+		for _, c := range kids {
 			if c.Type() == "type_annotation" && strings.Contains(string(c.Text()), "FormData") {
 				isFormData = true
 			}
@@ -221,11 +219,11 @@ func formDataKey(call syntax.Node, fdBindings map[string]bool) (string, bool) {
 	if m := string(prop.Text()); m != "get" && m != "getAll" {
 		return "", false
 	}
-	args := field(call, "arguments", 1)
-	if args == nil || args.NamedChildCount() == 0 || args.NamedChild(0).Type() != "string" {
+	args := codeChildren(field(call, "arguments", 1))
+	if len(args) == 0 || args[0].Type() != "string" {
 		return "", false
 	}
-	return strings.Trim(string(args.NamedChild(0).Text()), `"'`+"`"), true
+	return strings.Trim(string(args[0].Text()), `"'`+"`"), true
 }
 
 // --- directive + function helpers ---
@@ -240,17 +238,10 @@ func fnHasUseServer(fn syntax.Node) bool { return hasUseServerPrologue(bodyBlock
 
 // hasUseServerPrologue reports whether the leading directive prologue of a block
 // (a program or a statement_block) contains `"use server"`. The prologue is the
-// run of string-literal statements at the top; leading comments are skipped, and
-// the first non-directive statement ends it.
+// run of string-literal statements at the top; leading comments are skipped (by
+// the accessor, see [children]), and the first non-directive statement ends it.
 func hasUseServerPrologue(block syntax.Node) bool {
-	if block == nil {
-		return false
-	}
-	for i := 0; i < block.NamedChildCount(); i++ {
-		stmt := block.NamedChild(i)
-		if stmt.Type() == "comment" {
-			continue
-		}
+	for _, stmt := range codeChildren(block) {
 		v, ok := directiveValue(stmt)
 		if !ok {
 			return false // prologue ended at the first non-directive statement
@@ -266,10 +257,14 @@ func hasUseServerPrologue(block syntax.Node) bool {
 // expression_statement whose expression is a string literal), e.g. `"use
 // server";` → "use server".
 func directiveValue(stmt syntax.Node) (string, bool) {
-	if stmt == nil || stmt.Type() != "expression_statement" || stmt.NamedChildCount() == 0 {
+	if stmt == nil || stmt.Type() != "expression_statement" {
 		return "", false
 	}
-	s := stmt.NamedChild(0)
+	kids := codeChildren(stmt)
+	if len(kids) == 0 {
+		return "", false
+	}
+	s := kids[0]
 	if s.Type() != "string" {
 		return "", false
 	}

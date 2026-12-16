@@ -1693,7 +1693,7 @@ exists to prevent — so they get their own answer
   `TestScanAllNamed_AcceptingANeverNamedNewItemIsNotInTheBaseline`; (6) an older codefit that re-saves the baseline strips the records, so every
   later scan by a newer codefit shows again every item with a gap as `unrecorded`,
   until a scan-all response names its endpoint, and a weakening in between is reported as `unrecorded`, not `weakened`.
-- **Comments in matched code, and the forms that still silence a rule.** [id: ts.comments-and-unmatched-forms]
+- **Comments in matched code and in surface reads, and the forms that still silence a rule.** [id: ts.comments-and-unmatched-forms]
   **Rules.** tree-sitter reports a comment as a named child of the node it sits in, and the
   rule matcher used to count it, so a comment inside the matched construct silenced every one
   of the nine shipped TypeScript security rules at some position — before an argument,
@@ -1719,11 +1719,24 @@ exists to prevent — so they get their own answer
   (`const token: string = ...`), `.toString(36).substring(2)` and `.toString()` with no
   argument; whitespace alone inside empty parentheses (`Math.random( )` or a newline),
   because a childless node is compared by exact text; and trees holding ERROR or MISSING
-  nodes. **Why the corpora show nothing:** over four real TypeScript projects (1,499 files,
-  13,078 comment nodes) 28 comments sit in an argument list, 13 in a member expression and 5
-  in a binary expression, against 5,767 in statement blocks; findings over those corpora are
-  identical before and after, which shows the change breaks nothing and cannot show that it
-  works — the tests carry that proof.
+  nodes. **Surface.** The surface queries read arguments, decorators and `await` operands by
+  position, and a comment in one of those positions hid a whole Express or Fastify route,
+  dropped a NestJS class or method guard, lost an IDOR, over-fetching or N+1 item, or flipped
+  `awaited_in_loop` or `authz_result_used`. Every named-child read of the TypeScript provider
+  now goes through one accessor that leaves `comment` and `html_comment` out (the matcher's own
+  definition of a comment), and a test fails when production code in the provider reads named
+  children any other way. **A commented-out guard is no guard:** `@UseGuards(/* AuthGuard */)`
+  reports `known_authz_detected=false`, as `@UseGuards()` does (it reported `true`). The
+  best-practice checks read through the same accessor, so they now leave out `html_comment`
+  too (they already left out `comment`). A surface item's snippet still quotes the source,
+  comments included. **Not seen, before and after:** a route path that is not a plain string
+  literal, such as a parenthesized path (`app.get(("/u/:id"), handler)`) or a path with a type
+  assertion (`"/u/:id" as string`), so that route is not enumerated. **Why the corpora show
+  nothing:** over four real TypeScript projects (1,499 files, 13,078 comment nodes) 28
+  comments sit in an argument list, 13 in a member expression and 5 in a binary expression,
+  against 5,767 in statement blocks; findings and surface over those corpora are identical
+  before and after, which shows the change breaks nothing and cannot show that it works — the
+  tests carry that proof.
 - **SQL-DDL dialect known limits (declared, not silent).** [id: db.sqlddl-dialect-limits] (1) A T-SQL routine
   body is captured to the `GO` batch separator (or EOF), so a `CREATE TABLE`-shaped
   fragment inside a `GO`-batched procedure/trigger body is **absorbed into the
